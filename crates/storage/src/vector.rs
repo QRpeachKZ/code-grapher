@@ -1,24 +1,89 @@
 use async_trait::async_trait;
 use code_grapher_core::{CodeNode, NodeId, Result, SearchResult, VectorStore};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
+use std::fs;
 
-/// In-memory vector store implementation
+/// Vector store with persistent disk storage
 ///
-/// NOTE: This is a simplified in-memory implementation for MVP.
-/// For production use, integrate with LanceDB when API stabilizes.
-///
-/// TODO: Integrate with LanceDB for persistent storage and efficient similarity search
+/// Stores embeddings as JSON for easy inspection and persistence.
+/// Uses simple file-based storage: vectors.json alongside other index files.
 pub struct LanceDbVectorStore {
     nodes: Arc<RwLock<HashMap<NodeId, (CodeNode, Vec<f32>)>>>,
+    db_path: PathBuf,
 }
 
 impl LanceDbVectorStore {
-    pub async fn new(_db_path: &Path, _table_name: &str) -> Result<Self> {
-        Ok(Self {
+    pub async fn new(db_path: &Path, _table_name: &str) -> Result<Self> {
+        let store = Self {
             nodes: Arc::new(RwLock::new(HashMap::new())),
-        })
+            db_path: db_path.parent().unwrap_or(Path::new(".")).to_path_buf(),
+        };
+
+        // Try to load existing vectors from disk
+        store.load_from_disk().ok(); // Ignore errors if file doesn't exist yet
+
+        Ok(store)
+    }
+
+    fn get_vectors_file(&self) -> PathBuf {
+        self.db_path.join("vectors.json")
+    }
+
+    fn load_from_disk(&self) -> std::io::Result<()> {
+        let vectors_file = self.get_vectors_file();
+        if !vectors_file.exists() {
+            return Ok(());
+        }
+
+        let data = fs::read_to_string(&vectors_file)?;
+        let stored_data: serde_json::Value = serde_json::from_str(&data)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+
+        let mut nodes = self.nodes.write().unwrap();
+
+        if let Some(entries) = stored_data.get("vectors").and_then(|v| v.as_array()) {
+            for entry in entries {
+                if let (Some(node_json), Some(embedding_arr)) =
+                    (entry.get("node"), entry.get("embedding").and_then(|e| e.as_array())) {
+                    if let Ok(node) = serde_json::from_value::<CodeNode>(node_json.clone()) {
+                        let embedding: Vec<f32> = embedding_arr
+                            .iter()
+                            .filter_map(|v| v.as_f64().map(|f| f as f32))
+                            .collect();
+
+                        nodes.insert(node.id, (node, embedding));
+                    }
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    fn save_to_disk(&self) -> std::io::Result<()> {
+        let nodes = self.nodes.read().unwrap();
+
+        let mut vectors_data = Vec::new();
+        for (_, (node, embedding)) in nodes.iter() {
+            vectors_data.push(serde_json::json!({
+                "node": node,
+                "embedding": embedding
+            }));
+        }
+
+        let data = serde_json::json!({
+            "vectors": vectors_data,
+            "count": vectors_data.len(),
+        });
+
+        let vectors_file = self.get_vectors_file();
+        let json_str = serde_json::to_string_pretty(&data)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        fs::write(&vectors_file, json_str)?;
+
+        Ok(())
     }
 
     fn cosine_similarity(&self, a: &[f32], b: &[f32]) -> f32 {
@@ -51,6 +116,12 @@ impl VectorStore for LanceDbVectorStore {
         for (node, embedding) in nodes.iter().zip(embeddings.iter()) {
             store.insert(node.id, (node.clone(), embedding.clone()));
         }
+        drop(store); // Release lock before saving
+
+        // Persist to disk
+        self.save_to_disk().map_err(|e| {
+            code_grapher_core::CodeGrapherError::StorageError(format!("Failed to save vectors: {}", e))
+        })?;
 
         Ok(())
     }
@@ -83,6 +154,13 @@ impl VectorStore for LanceDbVectorStore {
         for id in ids {
             store.remove(id);
         }
+        drop(store);
+
+        // Persist changes to disk
+        self.save_to_disk().map_err(|e| {
+            code_grapher_core::CodeGrapherError::StorageError(format!("Failed to save vectors: {}", e))
+        })?;
+
         Ok(())
     }
 

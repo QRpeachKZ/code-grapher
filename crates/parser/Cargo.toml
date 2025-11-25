@@ -12,6 +12,7 @@ code-grapher-core = { workspace = true }
 # Parsing
 tree-sitter = { workspace = true }
 tree-sitter-python = { workspace = true }
+tree-sitter-rust = { workspace = true }
 
 # Error handling
 thiserror = { workspace = true }

@@ -9,6 +9,8 @@ repository.workspace = true
 [dependencies]
 code-grapher-core = { workspace = true }
 code-grapher-retriever = { workspace = true }
+code-grapher-storage = { workspace = true }
+code-grapher-embedder = { workspace = true }
 
 # Async
 tokio = { workspace = true }

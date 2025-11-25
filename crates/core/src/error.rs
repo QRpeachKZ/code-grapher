@@ -34,6 +34,9 @@ pub enum CodeGrapherError {
 
     #[error("Node not found: {id}")]
     NodeNotFound { id: String },
+
+    #[error("No project selected. Use select_project() to choose a project first")]
+    NoProjectSelected,
 }
 
 pub type Result<T> = std::result::Result<T, CodeGrapherError>;

@@ -1,13 +1,11 @@
 use anyhow::Result;
 use clap::Args;
+use code_grapher_core::ProjectRegistry;
 use code_grapher_embedder::OnnxEmbedder;
-use code_grapher_mcp_server::{StdioServer, ToolRegistry};
-use code_grapher_storage::{LanceDbVectorStore, load_graph};
-use sha2::{Digest, Sha256};
+use code_grapher_mcp_server::{StdioServer, ToolRegistry, ProjectManager};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use tracing::info;
 
 #[derive(Args)]
 pub struct ServeCommand {
@@ -26,47 +24,106 @@ pub struct ServeCommand {
 
 impl ServeCommand {
     pub async fn execute(&self) -> Result<()> {
-        info!("Starting MCP server for project: {}", self.project.display());
+        eprintln!("Starting MCP server");
 
-        // Get storage directory
-        let storage_dir = self.get_storage_dir()?;
-
-        if !storage_dir.exists() {
-            anyhow::bail!(
-                "Project not indexed. Run 'code-grapher index' first."
-            );
-        }
-
-        // Load components
-        let embedder = self.create_embedder().await?;
-        let vector_store = LanceDbVectorStore::new(
-            &storage_dir.join("vectors.lance"),
-            "code_nodes",
-        )
-        .await?;
-
-        let graph_file = storage_dir.join("graph.msgpack");
-        let graph_store = if graph_file.exists() {
-            load_graph(&graph_file)?
-        } else {
-            code_grapher_storage::PetGraphStore::new()
+        // Load project registry first
+        let project_registry = match ProjectRegistry::load() {
+            Ok(registry) => {
+                eprintln!("Loaded {} projects from registry", registry.len());
+                registry
+            }
+            Err(e) => {
+                eprintln!("Failed to load project registry: {}, using empty registry", e);
+                ProjectRegistry::new()
+            }
         };
 
-        // Create tool registry
-        let tool_registry = Arc::new(ToolRegistry::new(
+        let project_registry_arc = Arc::new(RwLock::new(project_registry));
+
+        // Create ProjectManager for multi-project support
+        let embedder = self.create_embedder().await?;
+        let project_manager = ProjectManager::new(
+            project_registry_arc.clone(),
             Arc::new(embedder),
-            Arc::new(RwLock::new(vector_store)),
-            Arc::new(RwLock::new(graph_store)),
+            3, // max 3 projects loaded at once
+        );
+
+        // Select project by path
+        eprintln!("Selecting project from path: {}", self.project.display());
+
+        let project_path_canonical = if self.project.to_string_lossy() == "." {
+            std::env::current_dir()?
+        } else {
+            self.project.clone().canonicalize()?
+        };
+
+        // Try to find matching project in registry
+        let matching_project = {
+            let registry_read = project_registry_arc.read().await;
+            registry_read.projects.values()
+                .cloned()
+                .find(|p| p.root_path == project_path_canonical)
+        };
+
+        if let Some(project_info) = matching_project {
+            eprintln!("Found registered project: {} ({})", project_info.name, project_info.id);
+            project_manager.select_project(&project_info.name).await?;
+        } else {
+            // Project not in registry, try to index it
+            eprintln!("Project not found in registry. Indexing...");
+
+            use crate::commands::IndexCommand;
+            let index_cmd = IndexCommand {
+                project: self.project.clone(),
+                force: false,
+                include_deps: false,
+                verbose: false,
+            };
+            index_cmd.execute().await?;
+
+            // Reload registry and try again
+            let reloaded_registry = ProjectRegistry::load()?;
+            {
+                let mut registry_write = project_registry_arc.write().await;
+                *registry_write = reloaded_registry;
+            }
+
+            // Now select the project
+            let matching_project = {
+                let registry_read = project_registry_arc.read().await;
+                registry_read.projects.values()
+                    .cloned()
+                    .find(|p| p.root_path == project_path_canonical)
+            };
+
+            if let Some(project_info) = matching_project {
+                eprintln!("Project indexed and selected: {}", project_info.name);
+                project_manager.select_project(&project_info.name).await?;
+            } else {
+                anyhow::bail!("Failed to register project after indexing");
+            }
+        }
+
+        // Create ProjectManager Arc
+        let project_manager_arc = Arc::new(project_manager);
+
+        // Create tool registry with ProjectManager (new multi-project architecture)
+        let tool_registry = Arc::new(ToolRegistry::new(
+            Arc::new(self.create_embedder().await?),
+            project_manager_arc.clone(),
+            project_registry_arc,
         ));
+
+        eprintln!("Tool registry initialized with multi-project support");
 
         match self.transport.as_str() {
             "stdio" => {
-                info!("Starting stdio transport");
+                eprintln!("Starting stdio transport");
                 let server = StdioServer::new(tool_registry);
                 server.run().await?;
             }
             "http" => {
-                info!("HTTP transport not yet implemented");
+                eprintln!("HTTP transport not yet implemented");
                 anyhow::bail!("HTTP transport is not yet implemented in this version");
             }
             _ => {
@@ -75,22 +132,6 @@ impl ServeCommand {
         }
 
         Ok(())
-    }
-
-    fn get_storage_dir(&self) -> Result<PathBuf> {
-        let dirs = directories::ProjectDirs::from("", "", "code-grapher")
-            .ok_or_else(|| anyhow::anyhow!("Failed to get project directories"))?;
-
-        let data_dir = dirs.data_dir();
-
-        // Create hash of project path
-        let project_abs = self.project.canonicalize()?;
-        let mut hasher = Sha256::new();
-        hasher.update(project_abs.to_string_lossy().as_bytes());
-        let hash = format!("{:x}", hasher.finalize());
-        let project_hash = &hash[..16];
-
-        Ok(data_dir.join("projects").join(project_hash))
     }
 
     async fn create_embedder(&self) -> Result<OnnxEmbedder> {

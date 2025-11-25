@@ -1,8 +1,7 @@
 use anyhow::Result;
 use clap::Args;
-use code_grapher_core::{Embedder, GraphStore, Parser, VectorStore};
+use code_grapher_core::{Embedder, GraphStore, VectorStore, ProjectInfo, ProjectRegistry};
 use code_grapher_embedder::OnnxEmbedder;
-use code_grapher_parser::PythonParser;
 use code_grapher_storage::{LanceDbVectorStore, PetGraphStore, save_graph};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -11,6 +10,9 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use tracing::{info, warn};
 use walkdir::WalkDir;
+use chrono::Utc;
+
+use crate::parser_factory::ParserFactory;
 
 #[derive(Args)]
 pub struct IndexCommand {
@@ -42,7 +44,6 @@ impl IndexCommand {
         fs::create_dir_all(&storage_dir)?;
 
         // Initialize components
-        let parser = PythonParser::new()?;
         let embedder = self.create_embedder().await?;
         let vector_store = LanceDbVectorStore::new(
             &storage_dir.join("vectors.lance"),
@@ -51,12 +52,12 @@ impl IndexCommand {
         .await?;
         let mut graph_store = PetGraphStore::new();
 
-        // Discover Python files
-        let files = self.discover_python_files()?;
-        info!("Found {} Python files", files.len());
+        // Discover all supported files (Python + Rust)
+        let files = self.discover_supported_files()?;
+        info!("Found {} supported files", files.len());
 
         if files.is_empty() {
-            warn!("No Python files found in project");
+            warn!("No supported files found in project");
             return Ok(());
         }
 
@@ -85,17 +86,38 @@ impl IndexCommand {
         // Parse files
         let mut all_nodes = Vec::new();
         let mut file_contents = Vec::new();
+        let mut all_edges = Vec::new();
 
         for file_path in &files_to_index {
             info!("Parsing: {}", file_path.display());
 
             let content = fs::read_to_string(file_path)?;
-            let nodes = parser.parse_file(file_path, &content)?;
 
-            info!("  Found {} nodes", nodes.len());
+            // Get appropriate parser for file type
+            if let Some(ext) = ParserFactory::get_extension(file_path) {
+                match ParserFactory::create_parser(&ext) {
+                    Ok(parser) => {
+                        match parser.parse_file(file_path, &content) {
+                            Ok(nodes) => {
+                                info!("  Found {} nodes", nodes.len());
+                                file_contents.push((file_path.clone(), content.clone()));
+                                all_nodes.extend(nodes);
 
-            file_contents.push((file_path.clone(), content));
-            all_nodes.extend(nodes);
+                                // Extract edges for this file's nodes
+                                if let Ok(edges) = parser.extract_edges(&all_nodes, &file_contents) {
+                                    all_edges.extend(edges);
+                                }
+                            }
+                            Err(e) => {
+                                warn!("Failed to parse {}: {}", file_path.display(), e);
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        warn!("No parser for {}: {}", file_path.display(), e);
+                    }
+                }
+            }
         }
 
         info!("Total nodes parsed: {}", all_nodes.len());
@@ -120,11 +142,9 @@ impl IndexCommand {
             graph_store.add_node(node.clone())?;
         }
 
-        // Extract edges
-        let edges = parser.extract_edges(&all_nodes, &file_contents)?;
-        info!("Found {} edges", edges.len());
+        info!("Found {} edges", all_edges.len());
 
-        for edge in edges {
+        for edge in all_edges {
             graph_store.add_edge(edge.from_id, edge.to_id, edge.kind)?;
         }
 
@@ -137,6 +157,10 @@ impl IndexCommand {
 
         // Save file hashes
         self.save_file_hashes(&hash_file, &current_hashes)?;
+
+        // Update project registry
+        let edge_count = graph_store.all_edges().len();
+        self.update_project_registry(&storage_dir, all_nodes.len(), edge_count)?;
 
         let duration = start.elapsed();
         info!(
@@ -184,7 +208,7 @@ impl IndexCommand {
         Ok(OnnxEmbedder::new(&model_path, &tokenizer_path)?)
     }
 
-    fn discover_python_files(&self) -> Result<Vec<PathBuf>> {
+    fn discover_supported_files(&self) -> Result<Vec<PathBuf>> {
         let mut files = Vec::new();
 
         let exclude_patterns = vec![
@@ -197,6 +221,7 @@ impl IndexCommand {
             "node_modules",
             "dist",
             "build",
+            "target",
         ];
 
         for entry in WalkDir::new(&self.project)
@@ -211,7 +236,7 @@ impl IndexCommand {
             let entry = entry?;
             let path = entry.path();
 
-            if path.is_file() && path.extension().map_or(false, |ext| ext == "py") {
+            if path.is_file() && ParserFactory::is_supported(path) {
                 files.push(path.to_path_buf());
             }
         }
@@ -270,9 +295,10 @@ impl IndexCommand {
     }
 
     fn save_metadata(&self, storage_dir: &Path, node_count: usize, edge_count: usize, file_count: usize) -> Result<()> {
+        let canonical_path = self.project.canonicalize()?;
         let metadata = serde_json::json!({
-            "name": self.project.file_name().and_then(|s| s.to_str()).unwrap_or("unknown"),
-            "root_path": self.project.canonicalize()?,
+            "name": canonical_path.file_name().and_then(|s| s.to_str()).unwrap_or("unknown"),
+            "root_path": canonical_path,
             "created_at": chrono::Utc::now().to_rfc3339(),
             "last_indexed_at": chrono::Utc::now().to_rfc3339(),
             "node_count": node_count,
@@ -288,5 +314,73 @@ impl IndexCommand {
         fs::write(metadata_file, serde_json::to_string_pretty(&metadata)?)?;
 
         Ok(())
+    }
+
+    fn update_project_registry(&self, storage_dir: &Path, node_count: usize, edge_count: usize) -> Result<()> {
+        // Load or create registry
+        let mut registry = ProjectRegistry::load()
+            .unwrap_or_else(|_| ProjectRegistry::new());
+
+        // Create project ID from storage path
+        let project_id = storage_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("unknown")
+            .to_string();
+
+        // Create project info
+        let canonical_path = self.project.canonicalize()?;
+        let project_info = ProjectInfo {
+            id: project_id.clone(),
+            name: canonical_path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("unknown")
+                .to_string(),
+            aliases: vec![],
+            root_path: canonical_path.clone(),
+            description: None,
+            languages: self.detect_languages()?,
+            keywords: vec![],
+            indexed_at: Utc::now(),
+            node_count,
+            edge_count,
+            last_accessed: None,
+            tags: vec![],
+            storage_dir: storage_dir.to_path_buf(),
+        };
+
+        // Register or update project
+        registry.register(project_info);
+
+        // Save registry
+        registry.save().map_err(|e| anyhow::anyhow!("Failed to save project registry: {}", e))?;
+
+        info!("Project registered in global registry");
+
+        Ok(())
+    }
+
+    fn detect_languages(&self) -> Result<Vec<String>> {
+        let mut languages = std::collections::HashSet::new();
+
+        for entry in WalkDir::new(&self.project)
+            .into_iter()
+            .filter_map(|e| e.ok())
+        {
+            if entry.path().is_file() {
+                if let Some(ext) = entry.path().extension() {
+                    match ext.to_str() {
+                        Some("py") => { languages.insert("python".to_string()); }
+                        Some("rs") => { languages.insert("rust".to_string()); }
+                        Some("ts") | Some("tsx") => { languages.insert("typescript".to_string()); }
+                        Some("js") | Some("jsx") => { languages.insert("javascript".to_string()); }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        Ok(languages.into_iter().collect())
     }
 }

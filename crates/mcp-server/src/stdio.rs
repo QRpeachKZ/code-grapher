@@ -42,6 +42,22 @@ impl StdioServer {
                 }
             };
 
+            // Check if this is a notification (no id field) or a request (has id)
+            if request.id.is_none() {
+                // This is a notification - handle it but don't send a response
+                info!("Received notification: {}", request.method);
+                match request.method.as_str() {
+                    "notifications/initialized" => {
+                        info!("Client initialized successfully");
+                    }
+                    _ => {
+                        info!("Unknown notification: {}", request.method);
+                    }
+                }
+                continue;
+            }
+
+            // This is a request - handle it and send a response
             let response = self.handle_request(request).await;
 
             let response_json = serde_json::to_string(&response)?;

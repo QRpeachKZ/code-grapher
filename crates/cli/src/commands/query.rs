@@ -72,6 +72,19 @@ impl QueryCommand {
             println!("Found {} results for \"{}\":\n", results.len(), self.query);
 
             for (i, result) in results.iter().enumerate() {
+                // Determine language from file extension
+                let language = match result
+                    .node
+                    .file_path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                {
+                    Some("py") => "python",
+                    Some("rs") => "rust",
+                    Some(ext) => ext,
+                    None => "text",
+                };
+
                 println!(
                     "{}. {} ({}) - {}:{}",
                     i + 1,
@@ -81,7 +94,7 @@ impl QueryCommand {
                     result.node.span.start_line
                 );
                 println!("   Score: {:.3}", result.score);
-                println!("   ```python");
+                println!("   ```{}", language);
                 for line in result.node.source_code.lines().take(10) {
                     println!("   {}", line);
                 }

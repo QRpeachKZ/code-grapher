@@ -1,32 +1,37 @@
-use code_grapher_core::{Embedder, GraphStore, NodeKind, Result, VectorStore, Direction};
+use code_grapher_core::{Embedder, NodeKind, Result, Direction, ProjectRegistry};
 use code_grapher_retriever::{GraphEnhancedRetriever, ResultRanker};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use crate::protocol::{ToolDefinition, ToolResult};
+use crate::project_manager::ProjectManager;
 
 pub struct ToolRegistry {
     embedder: Arc<dyn Embedder>,
-    vector_store: Arc<RwLock<dyn VectorStore>>,
-    graph_store: Arc<RwLock<dyn GraphStore>>,
+    project_registry: Arc<RwLock<ProjectRegistry>>,
+    // Primary multi-project manager
+    project_manager: Arc<ProjectManager>,
 }
 
 impl ToolRegistry {
+    /// Create a new ToolRegistry with multi-project support
     pub fn new(
         embedder: Arc<dyn Embedder>,
-        vector_store: Arc<RwLock<dyn VectorStore>>,
-        graph_store: Arc<RwLock<dyn GraphStore>>,
+        project_manager: Arc<ProjectManager>,
+        project_registry: Arc<RwLock<ProjectRegistry>>,
     ) -> Self {
         Self {
             embedder,
-            vector_store,
-            graph_store,
+            project_registry,
+            project_manager,
         }
     }
 
     pub fn list_tools(&self) -> Vec<ToolDefinition> {
         vec![
+            self.list_projects_tool(),
+            self.select_project_tool(),
             self.search_code_tool(),
             self.get_definition_tool(),
             self.get_callers_tool(),
@@ -35,6 +40,34 @@ impl ToolRegistry {
             self.get_file_structure_tool(),
             self.list_symbols_tool(),
         ]
+    }
+
+    fn list_projects_tool(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: "list_projects".to_string(),
+            description: "List all indexed projects available".to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {}
+            }),
+        }
+    }
+
+    fn select_project_tool(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: "select_project".to_string(),
+            description: "Select a project to search in".to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "project_name": {
+                        "type": "string",
+                        "description": "Name of the project to select"
+                    }
+                },
+                "required": ["project_name"]
+            }),
+        }
     }
 
     fn search_code_tool(&self) -> ToolDefinition {
@@ -195,6 +228,8 @@ impl ToolRegistry {
 
     pub async fn execute_tool(&self, name: &str, params: Value) -> Result<ToolResult> {
         match name {
+            "list_projects" => self.list_projects(params).await,
+            "select_project" => self.select_project(params).await,
             "search_code" => self.search_code(params).await,
             "get_definition" => self.get_definition(params).await,
             "get_callers" => self.get_callers(params).await,
@@ -203,6 +238,83 @@ impl ToolRegistry {
             "get_file_structure" => self.get_file_structure(params).await,
             "list_symbols" => self.list_symbols(params).await,
             _ => Ok(ToolResult::error(format!("Unknown tool: {}", name))),
+        }
+    }
+
+    async fn list_projects(&self, _params: Value) -> Result<ToolResult> {
+        let registry = self.project_registry.read().await;
+        let projects = registry.list_all();
+
+        if projects.is_empty() {
+            return Ok(ToolResult::success(
+                "No projects indexed yet.\n\nIndex a project using: code-grapher index --project /path/to/project".to_string()
+            ));
+        }
+
+        let mut output = format!("Found {} indexed projects:\n\n", projects.len());
+
+        for (i, project) in projects.iter().enumerate() {
+            output.push_str(&format!("{}. {} (ID: {})\n", i + 1, project.name, project.id));
+
+            if !project.aliases.is_empty() {
+                output.push_str(&format!("   Aliases: {}\n", project.aliases.join(", ")));
+            }
+
+            if let Some(desc) = &project.description {
+                output.push_str(&format!("   Description: {}\n", desc));
+            }
+
+            output.push_str(&format!("   Languages: {}\n", project.languages.join(", ")));
+            output.push_str(&format!("   Nodes indexed: {}\n", project.node_count));
+            output.push_str(&format!("   Path: {}\n\n", project.root_path.display()));
+        }
+
+        Ok(ToolResult::success(output))
+    }
+
+    async fn select_project(&self, params: Value) -> Result<ToolResult> {
+        let project_name = params["project_name"]
+            .as_str()
+            .ok_or_else(|| {
+                code_grapher_core::CodeGrapherError::McpError("Missing project_name parameter".to_string())
+            })?;
+
+        // Use ProjectManager for selection with fuzzy matching
+        match self.project_manager.select_project(project_name).await {
+            Ok(project) => {
+                let mut output = format!("✓ Selected project: {}\n\n", project.name);
+                output.push_str(&format!("ID: {}\n", project.id));
+                output.push_str(&format!("Path: {}\n", project.root_path.display()));
+
+                if !project.aliases.is_empty() {
+                    output.push_str(&format!("Aliases: {}\n", project.aliases.join(", ")));
+                }
+
+                output.push_str(&format!("Languages: {}\n", project.languages.join(", ")));
+                output.push_str(&format!("Indexed nodes: {}\n", project.node_count));
+                output.push_str(&format!("Edges: {}\n", project.edge_count));
+
+                if let Some(desc) = &project.description {
+                    output.push_str(&format!("\nDescription: {}\n", desc));
+                }
+
+                output.push_str("\nAll search operations will now use this project's index.\n");
+
+                Ok(ToolResult::success(output))
+            }
+            Err(e) => {
+                let registry = self.project_registry.read().await;
+                let available = registry.list_all();
+                let mut output = format!("✗ Could not select project: {}\n\n", e);
+                output.push_str("Available projects:\n");
+                for project in available {
+                    output.push_str(&format!("  - {} (aliases: {})\n",
+                        project.name,
+                        if project.aliases.is_empty() { "none".to_string() } else { project.aliases.join(", ") }
+                    ));
+                }
+                Ok(ToolResult::error(output))
+            }
         }
     }
 
@@ -216,8 +328,12 @@ impl ToolRegistry {
         let k = params["k"].as_u64().unwrap_or(5) as usize;
         let filter_kind = params["filter_kind"].as_str();
 
-        let vector_store = self.vector_store.read().await;
-        let graph_store = self.graph_store.read().await;
+        // Get current project from ProjectManager
+        let loaded_project = self.project_manager.get_current_loaded().await
+            .map_err(|_| code_grapher_core::CodeGrapherError::NoProjectSelected)?;
+
+        let vector_store = loaded_project.vector_store.read().await;
+        let graph_store = loaded_project.graph_store.read().await;
 
         let retriever = GraphEnhancedRetriever::new(
             self.embedder.as_ref(),
@@ -233,7 +349,8 @@ impl ToolRegistry {
         }
 
         // Format results
-        let mut output = format!("Found {} results for \"{}\":\n\n", results.len(), query);
+        let mut output = format!("🔍 Searching in project: {}\n", loaded_project.info.name);
+        output.push_str(&format!("Found {} results for \"{}\":\n\n", results.len(), query));
 
         for (i, result) in results.iter().enumerate() {
             output.push_str(&format!(
@@ -245,7 +362,17 @@ impl ToolRegistry {
                 result.node.span.start_line
             ));
             output.push_str(&format!("   Score: {:.3}\n", result.score));
-            output.push_str("   ```python\n");
+
+            // Detect language from file extension
+            let lang = if result.node.file_path.extension().and_then(|s| s.to_str()) == Some("rs") {
+                "rust"
+            } else if result.node.file_path.extension().and_then(|s| s.to_str()) == Some("py") {
+                "python"
+            } else {
+                ""
+            };
+
+            output.push_str(&format!("   ```{}\n", lang));
             output.push_str(&format!("   {}\n", result.node.source_code.replace('\n', "\n   ")));
             output.push_str("   ```\n\n");
         }
@@ -260,7 +387,11 @@ impl ToolRegistry {
                 code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
             })?;
 
-        let graph_store = self.graph_store.read().await;
+        // Get current project from ProjectManager
+        let loaded_project = self.project_manager.get_current_loaded().await
+            .map_err(|_| code_grapher_core::CodeGrapherError::NoProjectSelected)?;
+
+        let graph_store = loaded_project.graph_store.read().await;
 
         // Find node by name or qualified name
         let all_nodes = graph_store.all_nodes();
@@ -273,7 +404,7 @@ impl ToolRegistry {
                 }
             })?;
 
-        let mut output = format!("Definition of {}:\n\n", node.qualified_name);
+        let mut output = format!("📖 Definition of {} (in project: {})\n\n", node.qualified_name, loaded_project.info.name);
         output.push_str(&format!("File: {}:{}\n", node.file_path.display(), node.span.start_line));
         output.push_str(&format!("Type: {}\n\n", node.kind.as_str()));
 
@@ -281,7 +412,16 @@ impl ToolRegistry {
             output.push_str(&format!("Docstring:\n{}\n\n", docstring));
         }
 
-        output.push_str("Source:\n```python\n");
+        // Detect language
+        let lang = if node.file_path.extension().and_then(|s| s.to_str()) == Some("rs") {
+            "rust"
+        } else if node.file_path.extension().and_then(|s| s.to_str()) == Some("py") {
+            "python"
+        } else {
+            ""
+        };
+
+        output.push_str(&format!("Source:\n```{}\n", lang));
         output.push_str(&node.source_code);
         output.push_str("\n```\n");
 
@@ -297,8 +437,12 @@ impl ToolRegistry {
 
         let max_results = params["max_results"].as_u64().unwrap_or(10) as usize;
 
-        let graph_store = self.graph_store.read().await;
-        let vector_store = self.vector_store.read().await;
+        // Get current project from ProjectManager
+        let loaded_project = self.project_manager.get_current_loaded().await
+            .map_err(|_| code_grapher_core::CodeGrapherError::NoProjectSelected)?;
+
+        let graph_store = loaded_project.graph_store.read().await;
+        let vector_store = loaded_project.vector_store.read().await;
 
         // Find the node
         let all_nodes = graph_store.all_nodes();
@@ -318,7 +462,8 @@ impl ToolRegistry {
             Some(code_grapher_core::EdgeKind::Calls),
         );
 
-        let mut output = format!("Callers of {} ({} found):\n\n", node.qualified_name, caller_ids.len());
+        let mut output = format!("📞 Callers of {} in project: {}\n", node.qualified_name, loaded_project.info.name);
+        output.push_str(&format!("Found {} callers:\n\n", caller_ids.len()));
 
         for (i, caller_id) in caller_ids.iter().take(max_results).enumerate() {
             if let Some(caller) = vector_store.get(*caller_id).await? {
@@ -344,8 +489,12 @@ impl ToolRegistry {
 
         let max_results = params["max_results"].as_u64().unwrap_or(10) as usize;
 
-        let graph_store = self.graph_store.read().await;
-        let vector_store = self.vector_store.read().await;
+        // Get current project from ProjectManager
+        let loaded_project = self.project_manager.get_current_loaded().await
+            .map_err(|_| code_grapher_core::CodeGrapherError::NoProjectSelected)?;
+
+        let graph_store = loaded_project.graph_store.read().await;
+        let vector_store = loaded_project.vector_store.read().await;
 
         // Find the node
         let all_nodes = graph_store.all_nodes();
@@ -365,7 +514,8 @@ impl ToolRegistry {
             Some(code_grapher_core::EdgeKind::Calls),
         );
 
-        let mut output = format!("Callees of {} ({} found):\n\n", node.qualified_name, callee_ids.len());
+        let mut output = format!("📤 Callees of {} in project: {}\n", node.qualified_name, loaded_project.info.name);
+        output.push_str(&format!("Found {} callees:\n\n", callee_ids.len()));
 
         for (i, callee_id) in callee_ids.iter().take(max_results).enumerate() {
             if let Some(callee) = vector_store.get(*callee_id).await? {
@@ -392,7 +542,11 @@ impl ToolRegistry {
         let depth = params["depth"].as_u64().unwrap_or(1) as usize;
         let include_source = params["include_source"].as_bool().unwrap_or(false);
 
-        let graph_store = self.graph_store.read().await;
+        // Get current project from ProjectManager
+        let loaded_project = self.project_manager.get_current_loaded().await
+            .map_err(|_| code_grapher_core::CodeGrapherError::NoProjectSelected)?;
+
+        let graph_store = loaded_project.graph_store.read().await;
 
         // Find the node
         let all_nodes = graph_store.all_nodes();
@@ -408,7 +562,7 @@ impl ToolRegistry {
         // Get subgraph
         let subgraph = graph_store.traverse(node.id, depth.min(3), Direction::Both);
 
-        let mut output = format!("Related symbols for {} (depth {}):\n\n", node.qualified_name, depth);
+        let mut output = format!("🔗 Related symbols for {} in project: {} (depth {})\n\n", node.qualified_name, loaded_project.info.name, depth);
         output.push_str(&format!("Found {} nodes and {} edges\n\n", subgraph.nodes.len(), subgraph.edges.len()));
 
         output.push_str("Nodes:\n");
@@ -457,7 +611,11 @@ impl ToolRegistry {
 
         let include_source = params["include_source"].as_bool().unwrap_or(false);
 
-        let graph_store = self.graph_store.read().await;
+        // Get current project from ProjectManager
+        let loaded_project = self.project_manager.get_current_loaded().await
+            .map_err(|_| code_grapher_core::CodeGrapherError::NoProjectSelected)?;
+
+        let graph_store = loaded_project.graph_store.read().await;
 
         // Get all nodes from the file
         let file_path = std::path::Path::new(path);
@@ -471,7 +629,7 @@ impl ToolRegistry {
         // Sort by line number
         nodes.sort_by_key(|n| n.span.start_line);
 
-        let mut output = format!("Structure of {}:\n\n", path);
+        let mut output = format!("📄 Structure of {} in project: {}\n\n", path, loaded_project.info.name);
 
         for node in nodes {
             let indent = match node.kind {
@@ -503,7 +661,11 @@ impl ToolRegistry {
         let pattern = params["pattern"].as_str();
         let limit = params["limit"].as_u64().unwrap_or(50) as usize;
 
-        let graph_store = self.graph_store.read().await;
+        // Get current project from ProjectManager
+        let loaded_project = self.project_manager.get_current_loaded().await
+            .map_err(|_| code_grapher_core::CodeGrapherError::NoProjectSelected)?;
+
+        let graph_store = loaded_project.graph_store.read().await;
         let mut nodes = graph_store.all_nodes();
 
         // Apply filters
@@ -529,7 +691,8 @@ impl ToolRegistry {
 
         nodes.truncate(limit);
 
-        let mut output = format!("Found {} symbols:\n\n", nodes.len());
+        let mut output = format!("📚 Symbols in project: {}\n", loaded_project.info.name);
+        output.push_str(&format!("Found {} symbols:\n\n", nodes.len()));
 
         for (i, node) in nodes.iter().enumerate() {
             output.push_str(&format!(

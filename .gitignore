@@ -31,3 +31,8 @@ tests/fixtures/
 
 # Local data directory (would be in ~/.local/share/code-grapher/ anyway)
 data/
+
+# IDE
+.claude
+.zed
+CLAUDE.md
