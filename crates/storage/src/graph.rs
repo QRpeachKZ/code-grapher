@@ -3,6 +3,7 @@ use code_grapher_core::{
     SubGraph,
 };
 use petgraph::graph::{DiGraph, NodeIndex};
+use petgraph::visit::EdgeRef;
 use petgraph::Direction as PetDirection;
 use std::collections::HashMap;
 use std::path::Path;
@@ -140,7 +141,7 @@ impl GraphStore for PetGraphStore {
         // Parent is defined by incoming "Contains" edge
         for edge in self.graph.edges_directed(*index, PetDirection::Incoming) {
             if *edge.weight() == EdgeKind::Contains {
-                let parent_idx = edge.source();
+                let parent_idx = petgraph::visit::EdgeRef::source(&edge);
                 if let Some(parent_node) = self.graph.node_weight(parent_idx) {
                     return Some(parent_node.id);
                 }
@@ -190,8 +191,8 @@ impl GraphStore for PetGraphStore {
                 // Add edges
                 for edge_ref in self.graph.edges_connecting(current_idx, neighbor_idx) {
                     if let (Some(from_node), Some(to_node)) = (
-                        self.graph.node_weight(edge_ref.source()),
-                        self.graph.node_weight(edge_ref.target()),
+                        self.graph.node_weight(petgraph::visit::EdgeRef::source(&edge_ref)),
+                        self.graph.node_weight(petgraph::visit::EdgeRef::target(&edge_ref)),
                     ) {
                         edges.push(CodeEdge {
                             from_id: from_node.id,
@@ -225,8 +226,8 @@ impl GraphStore for PetGraphStore {
             .graph
             .edge_references()
             .filter_map(|edge| {
-                let from = self.graph.node_weight(edge.source())?;
-                let to = self.graph.node_weight(edge.target())?;
+                let from = self.graph.node_weight(petgraph::visit::EdgeRef::source(&edge))?;
+                let to = self.graph.node_weight(petgraph::visit::EdgeRef::target(&edge))?;
                 Some(CodeEdge {
                     from_id: from.id,
                     to_id: to.id,
@@ -250,8 +251,8 @@ impl GraphStore for PetGraphStore {
         self.graph
             .edge_references()
             .filter_map(|edge| {
-                let from = self.graph.node_weight(edge.source())?;
-                let to = self.graph.node_weight(edge.target())?;
+                let from = self.graph.node_weight(petgraph::visit::EdgeRef::source(&edge))?;
+                let to = self.graph.node_weight(petgraph::visit::EdgeRef::target(&edge))?;
                 Some(CodeEdge {
                     from_id: from.id,
                     to_id: to.id,

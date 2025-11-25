@@ -1,4 +1,4 @@
-use code_grapher_core::Result;
+use code_grapher_core::{GraphStore, Result};
 use std::fs;
 use std::path::Path;
 

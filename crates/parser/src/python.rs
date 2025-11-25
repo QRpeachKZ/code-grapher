@@ -4,18 +4,19 @@ use code_grapher_core::{
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use tree_sitter::{Node, Parser as TSParser, Query, QueryCursor};
 use uuid::Uuid;
 
 pub struct PythonParser {
-    parser: TSParser,
+    parser: Mutex<TSParser>,
 }
 
 impl PythonParser {
     pub fn new() -> Result<Self> {
         let mut parser = TSParser::new();
         parser
-            .set_language(&tree_sitter_python::language())
+            .set_language(tree_sitter_python::language())
             .map_err(|e| {
                 code_grapher_core::CodeGrapherError::ParseError {
                     path: "".to_string(),
@@ -23,7 +24,7 @@ impl PythonParser {
                 }
             })?;
 
-        Ok(Self { parser })
+        Ok(Self { parser: Mutex::new(parser) })
     }
 
     fn extract_docstring(&self, node: Node, source: &str) -> Option<String> {
@@ -219,7 +220,7 @@ impl Parser for PythonParser {
         let file_hash = format!("{:x}", hasher.finalize());
 
         // Parse the file
-        let tree = self.parser.parse(content, None).ok_or_else(|| {
+        let tree = self.parser.lock().unwrap().parse(content, None).ok_or_else(|| {
             code_grapher_core::CodeGrapherError::ParseError {
                 path: path.display().to_string(),
                 reason: "Failed to parse file".to_string(),

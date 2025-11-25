@@ -1,5 +1,5 @@
 use code_grapher_core::{Embedder, GraphStore, NodeKind, Result, VectorStore, Direction};
-use code_grapher_retriever::{GraphEnhancedRetriever, ResultRanker, SemanticSearch};
+use code_grapher_retriever::{GraphEnhancedRetriever, ResultRanker};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -221,8 +221,8 @@ impl ToolRegistry {
 
         let retriever = GraphEnhancedRetriever::new(
             self.embedder.as_ref(),
-            vector_store.as_ref(),
-            graph_store.as_ref(),
+            &*vector_store,
+            &*graph_store,
         );
 
         let mut results = retriever.retrieve(query, k).await?;

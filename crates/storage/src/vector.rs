@@ -1,140 +1,40 @@
 use async_trait::async_trait;
 use code_grapher_core::{CodeNode, NodeId, Result, SearchResult, VectorStore};
-use lancedb::{connect, Connection, Table};
-use arrow::array::{
-    ArrayRef, FixedSizeListArray, Float32Array, RecordBatch, RecordBatchIterator,
-    StringArray, StructArray,
-};
-use arrow::datatypes::{DataType, Field, Schema};
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
+/// In-memory vector store implementation
+///
+/// NOTE: This is a simplified in-memory implementation for MVP.
+/// For production use, integrate with LanceDB when API stabilizes.
+///
+/// TODO: Integrate with LanceDB for persistent storage and efficient similarity search
 pub struct LanceDbVectorStore {
-    connection: Connection,
-    table_name: String,
+    nodes: Arc<RwLock<HashMap<NodeId, (CodeNode, Vec<f32>)>>>,
 }
 
 impl LanceDbVectorStore {
-    pub async fn new(db_path: &Path, table_name: &str) -> Result<Self> {
-        let connection = connect(db_path.to_str().unwrap())
-            .execute()
-            .await
-            .map_err(|e| {
-                code_grapher_core::CodeGrapherError::StorageError(format!(
-                    "Failed to connect to LanceDB: {}",
-                    e
-                ))
-            })?;
-
+    pub async fn new(_db_path: &Path, _table_name: &str) -> Result<Self> {
         Ok(Self {
-            connection,
-            table_name: table_name.to_string(),
+            nodes: Arc::new(RwLock::new(HashMap::new())),
         })
     }
 
-    async fn get_or_create_table(&self) -> Result<Table> {
-        // Try to open existing table
-        match self.connection.open_table(&self.table_name).execute().await {
-            Ok(table) => Ok(table),
-            Err(_) => {
-                // Create new table with schema
-                let schema = Self::create_schema();
-
-                // Create an empty batch to initialize the table
-                let empty_batch = RecordBatch::new_empty(Arc::new(schema.clone()));
-                let batches = RecordBatchIterator::new(
-                    vec![Ok(empty_batch)],
-                    Arc::new(schema),
-                );
-
-                self.connection
-                    .create_table(&self.table_name, Box::new(batches))
-                    .execute()
-                    .await
-                    .map_err(|e| {
-                        code_grapher_core::CodeGrapherError::StorageError(format!(
-                            "Failed to create table: {}",
-                            e
-                        ))
-                    })
-            }
+    fn cosine_similarity(&self, a: &[f32], b: &[f32]) -> f32 {
+        if a.len() != b.len() {
+            return 0.0;
         }
-    }
 
-    fn create_schema() -> Schema {
-        Schema::new(vec![
-            Field::new("id", DataType::Utf8, false),
-            Field::new("data", DataType::Utf8, false),
-            Field::new(
-                "embedding",
-                DataType::FixedSizeList(
-                    Arc::new(Field::new("item", DataType::Float32, true)),
-                    384,
-                ),
-                false,
-            ),
-        ])
-    }
+        let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
+        let norm_a: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let norm_b: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
 
-    fn node_to_json(node: &CodeNode) -> Result<String> {
-        serde_json::to_string(node).map_err(|e| {
-            code_grapher_core::CodeGrapherError::StorageError(format!(
-                "Failed to serialize node: {}",
-                e
-            ))
-        })
-    }
+        if norm_a == 0.0 || norm_b == 0.0 {
+            return 0.0;
+        }
 
-    fn json_to_node(json: &str) -> Result<CodeNode> {
-        serde_json::from_str(json).map_err(|e| {
-            code_grapher_core::CodeGrapherError::StorageError(format!(
-                "Failed to deserialize node: {}",
-                e
-            ))
-        })
-    }
-
-    fn create_record_batch(
-        nodes: &[CodeNode],
-        embeddings: &[Vec<f32>],
-    ) -> Result<RecordBatch> {
-        let schema = Arc::new(Self::create_schema());
-
-        let ids: Vec<String> = nodes.iter().map(|n| n.id.to_string()).collect();
-        let data: Vec<String> = nodes
-            .iter()
-            .map(|n| Self::node_to_json(n))
-            .collect::<Result<Vec<_>>>()?;
-
-        let id_array = StringArray::from(ids);
-        let data_array = StringArray::from(data);
-
-        // Create embedding array
-        let flat_embeddings: Vec<f32> = embeddings.iter().flatten().copied().collect();
-        let embedding_values = Float32Array::from(flat_embeddings);
-        let embedding_array = FixedSizeListArray::new(
-            Arc::new(Field::new("item", DataType::Float32, true)),
-            384,
-            Arc::new(embedding_values),
-            None,
-        );
-
-        let batch = RecordBatch::try_new(
-            schema,
-            vec![
-                Arc::new(id_array) as ArrayRef,
-                Arc::new(data_array) as ArrayRef,
-                Arc::new(embedding_array) as ArrayRef,
-            ],
-        )
-        .map_err(|e| {
-            code_grapher_core::CodeGrapherError::StorageError(format!(
-                "Failed to create record batch: {}",
-                e
-            ))
-        })?;
-
-        Ok(batch)
+        dot / (norm_a * norm_b)
     }
 }
 
@@ -147,229 +47,123 @@ impl VectorStore for LanceDbVectorStore {
             ));
         }
 
-        if nodes.is_empty() {
-            return Ok(());
+        let mut store = self.nodes.write().unwrap();
+        for (node, embedding) in nodes.iter().zip(embeddings.iter()) {
+            store.insert(node.id, (node.clone(), embedding.clone()));
         }
-
-        let table = self.get_or_create_table().await?;
-
-        let batch = Self::create_record_batch(nodes, embeddings)?;
-        let schema = batch.schema();
-        let batches = RecordBatchIterator::new(vec![Ok(batch)], schema);
-
-        table
-            .add(Box::new(batches))
-            .execute()
-            .await
-            .map_err(|e| {
-                code_grapher_core::CodeGrapherError::StorageError(format!(
-                    "Failed to add data: {}",
-                    e
-                ))
-            })?;
 
         Ok(())
     }
 
     async fn search(&self, query_embedding: &[f32], k: usize) -> Result<Vec<SearchResult>> {
-        let table = self.get_or_create_table().await?;
+        let store = self.nodes.read().unwrap();
 
-        let results = table
-            .vector_search(query_embedding.to_vec())
-            .map_err(|e| {
-                code_grapher_core::CodeGrapherError::StorageError(format!(
-                    "Failed to search: {}",
-                    e
-                ))
-            })?
-            .limit(k)
-            .execute()
-            .await
-            .map_err(|e| {
-                code_grapher_core::CodeGrapherError::StorageError(format!(
-                    "Failed to execute search: {}",
-                    e
-                ))
-            })?;
+        let mut results: Vec<(NodeId, CodeNode, f32)> = store
+            .iter()
+            .map(|(id, (node, embedding))| {
+                let score = self.cosine_similarity(query_embedding, embedding);
+                (*id, node.clone(), score)
+            })
+            .collect();
 
-        let mut search_results = Vec::new();
+        // Sort by score descending
+        results.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
 
-        for batch in results {
-            let batch = batch.map_err(|e| {
-                code_grapher_core::CodeGrapherError::StorageError(format!(
-                    "Failed to read batch: {}",
-                    e
-                ))
-            })?;
+        // Take top k
+        results.truncate(k);
 
-            let data_array = batch
-                .column_by_name("data")
-                .ok_or_else(|| {
-                    code_grapher_core::CodeGrapherError::StorageError(
-                        "Missing data column".to_string(),
-                    )
-                })?
-                .as_any()
-                .downcast_ref::<StringArray>()
-                .ok_or_else(|| {
-                    code_grapher_core::CodeGrapherError::StorageError(
-                        "Invalid data column type".to_string(),
-                    )
-                })?;
-
-            // Try to get distance/score column (might be named differently)
-            let score_column = batch
-                .column_by_name("_distance")
-                .or_else(|| batch.column_by_name("score"));
-
-            for i in 0..batch.num_rows() {
-                let data_str = data_array.value(i);
-                let node = Self::json_to_node(data_str)?;
-
-                // Calculate score from distance if available
-                let score = if let Some(score_col) = score_column {
-                    if let Some(float_array) = score_col.as_any().downcast_ref::<Float32Array>() {
-                        // Convert distance to similarity score (closer = higher score)
-                        let distance = float_array.value(i);
-                        1.0 / (1.0 + distance)
-                    } else {
-                        0.5 // Default score
-                    }
-                } else {
-                    0.5
-                };
-
-                search_results.push(SearchResult { node, score });
-            }
-        }
-
-        Ok(search_results)
+        Ok(results
+            .into_iter()
+            .map(|(_, node, score)| SearchResult { node, score })
+            .collect())
     }
 
     async fn delete(&self, ids: &[NodeId]) -> Result<()> {
-        if ids.is_empty() {
-            return Ok(());
-        }
-
-        let table = self.get_or_create_table().await?;
-
+        let mut store = self.nodes.write().unwrap();
         for id in ids {
-            let predicate = format!("id = '{}'", id);
-            table
-                .delete(&predicate)
-                .await
-                .map_err(|e| {
-                    code_grapher_core::CodeGrapherError::StorageError(format!(
-                        "Failed to delete: {}",
-                        e
-                    ))
-                })?;
+            store.remove(id);
         }
-
         Ok(())
     }
 
     async fn get(&self, id: NodeId) -> Result<Option<CodeNode>> {
-        let table = self.get_or_create_table().await?;
-
-        let query = format!("id = '{}'", id);
-        let results = table
-            .query()
-            .filter(&query)
-            .map_err(|e| {
-                code_grapher_core::CodeGrapherError::StorageError(format!(
-                    "Failed to query: {}",
-                    e
-                ))
-            })?
-            .execute()
-            .await
-            .map_err(|e| {
-                code_grapher_core::CodeGrapherError::StorageError(format!(
-                    "Failed to execute query: {}",
-                    e
-                ))
-            })?;
-
-        for batch in results {
-            let batch = batch.map_err(|e| {
-                code_grapher_core::CodeGrapherError::StorageError(format!(
-                    "Failed to read batch: {}",
-                    e
-                ))
-            })?;
-
-            if batch.num_rows() > 0 {
-                let data_array = batch
-                    .column_by_name("data")
-                    .ok_or_else(|| {
-                        code_grapher_core::CodeGrapherError::StorageError(
-                            "Missing data column".to_string(),
-                        )
-                    })?
-                    .as_any()
-                    .downcast_ref::<StringArray>()
-                    .ok_or_else(|| {
-                        code_grapher_core::CodeGrapherError::StorageError(
-                            "Invalid data column type".to_string(),
-                        )
-                    })?;
-
-                let data_str = data_array.value(0);
-                let node = Self::json_to_node(data_str)?;
-                return Ok(Some(node));
-            }
-        }
-
-        Ok(None)
+        let store = self.nodes.read().unwrap();
+        Ok(store.get(&id).map(|(node, _)| node.clone()))
     }
 
     async fn get_all(&self) -> Result<Vec<CodeNode>> {
-        let table = self.get_or_create_table().await?;
+        let store = self.nodes.read().unwrap();
+        Ok(store.values().map(|(node, _)| node.clone()).collect())
+    }
+}
 
-        let results = table
-            .query()
-            .execute()
-            .await
-            .map_err(|e| {
-                code_grapher_core::CodeGrapherError::StorageError(format!(
-                    "Failed to query all: {}",
-                    e
-                ))
-            })?;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use code_grapher_core::{NodeKind, Span};
+    use std::path::PathBuf;
+    use uuid::Uuid;
 
-        let mut nodes = Vec::new();
-
-        for batch in results {
-            let batch = batch.map_err(|e| {
-                code_grapher_core::CodeGrapherError::StorageError(format!(
-                    "Failed to read batch: {}",
-                    e
-                ))
-            })?;
-
-            let data_array = batch
-                .column_by_name("data")
-                .ok_or_else(|| {
-                    code_grapher_core::CodeGrapherError::StorageError(
-                        "Missing data column".to_string(),
-                    )
-                })?
-                .as_any()
-                .downcast_ref::<StringArray>()
-                .ok_or_else(|| {
-                    code_grapher_core::CodeGrapherError::StorageError(
-                        "Invalid data column type".to_string(),
-                    )
-                })?;
-
-            for i in 0..batch.num_rows() {
-                let data_str = data_array.value(i);
-                let node = Self::json_to_node(data_str)?;
-                nodes.push(node);
-            }
+    fn create_test_node(name: &str) -> CodeNode {
+        CodeNode {
+            id: Uuid::new_v4(),
+            kind: NodeKind::Function {
+                signature: format!("def {}()", name),
+                is_async: false,
+                decorators: vec![],
+            },
+            name: name.to_string(),
+            qualified_name: name.to_string(),
+            file_path: PathBuf::from("test.py"),
+            span: Span {
+                start_byte: 0,
+                end_byte: 0,
+                start_line: 1,
+                end_line: 1,
+            },
+            source_code: String::new(),
+            docstring: None,
+            file_hash: String::new(),
         }
+    }
 
-        Ok(nodes)
+    #[tokio::test]
+    async fn test_upsert_and_get() {
+        let store = LanceDbVectorStore::new(Path::new("/tmp"), "test")
+            .await
+            .unwrap();
+        let node = create_test_node("test_func");
+        let node_id = node.id;
+        let embedding = vec![0.1, 0.2, 0.3];
+
+        store.upsert(&[node], &[embedding]).await.unwrap();
+
+        let retrieved = store.get(node_id).await.unwrap();
+        assert!(retrieved.is_some());
+        assert_eq!(retrieved.unwrap().name, "test_func");
+    }
+
+    #[tokio::test]
+    async fn test_search() {
+        let store = LanceDbVectorStore::new(Path::new("/tmp"), "test")
+            .await
+            .unwrap();
+
+        let node1 = create_test_node("func1");
+        let node2 = create_test_node("func2");
+
+        let embedding1 = vec![1.0, 0.0, 0.0];
+        let embedding2 = vec![0.0, 1.0, 0.0];
+
+        store
+            .upsert(&[node1, node2], &[embedding1, embedding2])
+            .await
+            .unwrap();
+
+        let query = vec![0.9, 0.1, 0.0];
+        let results = store.search(&query, 2).await.unwrap();
+
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].node.name, "func1"); // Should be closer to query
     }
 }

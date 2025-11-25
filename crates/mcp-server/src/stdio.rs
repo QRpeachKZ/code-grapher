@@ -3,7 +3,6 @@ use crate::tools::ToolRegistry;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 use std::sync::Arc;
-use tokio::sync::RwLock;
 use tracing::{error, info};
 
 pub struct StdioServer {
