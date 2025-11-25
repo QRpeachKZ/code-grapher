@@ -1,0 +1,292 @@
+use anyhow::Result;
+use clap::Args;
+use code_grapher_core::{Embedder, GraphStore, Parser, VectorStore};
+use code_grapher_embedder::OnnxEmbedder;
+use code_grapher_parser::PythonParser;
+use code_grapher_storage::{LanceDbVectorStore, PetGraphStore, save_graph};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+use tracing::{info, warn};
+use walkdir::WalkDir;
+
+#[derive(Args)]
+pub struct IndexCommand {
+    /// Project path (default: current directory)
+    #[arg(long, default_value = ".")]
+    pub project: PathBuf,
+
+    /// Force full re-index (ignore cache)
+    #[arg(long)]
+    pub force: bool,
+
+    /// Index dependencies from site-packages
+    #[arg(long)]
+    pub include_deps: bool,
+
+    /// Verbose output
+    #[arg(short, long)]
+    pub verbose: bool,
+}
+
+impl IndexCommand {
+    pub async fn execute(&self) -> Result<()> {
+        let start = Instant::now();
+
+        info!("Starting indexing of project: {}", self.project.display());
+
+        // Get project storage directory
+        let storage_dir = self.get_storage_dir()?;
+        fs::create_dir_all(&storage_dir)?;
+
+        // Initialize components
+        let parser = PythonParser::new()?;
+        let embedder = self.create_embedder().await?;
+        let vector_store = LanceDbVectorStore::new(
+            &storage_dir.join("vectors.lance"),
+            "code_nodes",
+        )
+        .await?;
+        let mut graph_store = PetGraphStore::new();
+
+        // Discover Python files
+        let files = self.discover_python_files()?;
+        info!("Found {} Python files", files.len());
+
+        if files.is_empty() {
+            warn!("No Python files found in project");
+            return Ok(());
+        }
+
+        // Load file hashes for incremental indexing
+        let hash_file = storage_dir.join("file_hashes.json");
+        let stored_hashes = self.load_file_hashes(&hash_file)?;
+
+        // Compute current hashes
+        let current_hashes = self.compute_file_hashes(&files)?;
+
+        // Determine which files to process
+        let files_to_index = if self.force {
+            info!("Force mode: indexing all files");
+            files.clone()
+        } else {
+            self.find_changed_files(&files, &stored_hashes, &current_hashes)?
+        };
+
+        if files_to_index.is_empty() {
+            info!("No changes detected, index is up to date");
+            return Ok(());
+        }
+
+        info!("Indexing {} files", files_to_index.len());
+
+        // Parse files
+        let mut all_nodes = Vec::new();
+        let mut file_contents = Vec::new();
+
+        for file_path in &files_to_index {
+            info!("Parsing: {}", file_path.display());
+
+            let content = fs::read_to_string(file_path)?;
+            let nodes = parser.parse_file(file_path, &content)?;
+
+            info!("  Found {} nodes", nodes.len());
+
+            file_contents.push((file_path.clone(), content));
+            all_nodes.extend(nodes);
+        }
+
+        info!("Total nodes parsed: {}", all_nodes.len());
+
+        // Generate embeddings
+        info!("Generating embeddings...");
+        let texts: Vec<String> = all_nodes
+            .iter()
+            .map(|n| n.to_embedding_text())
+            .collect();
+
+        let embeddings = embedder.embed_batch(&texts).await?;
+        info!("Generated {} embeddings", embeddings.len());
+
+        // Store in vector database
+        info!("Storing in vector database...");
+        vector_store.upsert(&all_nodes, &embeddings).await?;
+
+        // Build graph
+        info!("Building dependency graph...");
+        for node in &all_nodes {
+            graph_store.add_node(node.clone())?;
+        }
+
+        // Extract edges
+        let edges = parser.extract_edges(&all_nodes, &file_contents)?;
+        info!("Found {} edges", edges.len());
+
+        for edge in edges {
+            graph_store.add_edge(edge.from_id, edge.to_id, edge.kind)?;
+        }
+
+        // Save graph
+        let graph_file = storage_dir.join("graph.msgpack");
+        save_graph(&graph_store, &graph_file)?;
+
+        // Save metadata
+        self.save_metadata(&storage_dir, all_nodes.len(), graph_store.all_edges().len(), files.len())?;
+
+        // Save file hashes
+        self.save_file_hashes(&hash_file, &current_hashes)?;
+
+        let duration = start.elapsed();
+        info!(
+            "Indexing completed in {:.2}s: {} nodes, {} edges from {} files",
+            duration.as_secs_f64(),
+            all_nodes.len(),
+            graph_store.all_edges().len(),
+            files.len()
+        );
+
+        Ok(())
+    }
+
+    fn get_storage_dir(&self) -> Result<PathBuf> {
+        let dirs = directories::ProjectDirs::from("", "", "code-grapher")
+            .ok_or_else(|| anyhow::anyhow!("Failed to get project directories"))?;
+
+        let data_dir = dirs.data_dir();
+
+        // Create hash of project path
+        let project_abs = self.project.canonicalize()?;
+        let mut hasher = Sha256::new();
+        hasher.update(project_abs.to_string_lossy().as_bytes());
+        let hash = format!("{:x}", hasher.finalize());
+        let project_hash = &hash[..16];
+
+        Ok(data_dir.join("projects").join(project_hash))
+    }
+
+    async fn create_embedder(&self) -> Result<OnnxEmbedder> {
+        let dirs = directories::ProjectDirs::from("", "", "code-grapher")
+            .ok_or_else(|| anyhow::anyhow!("Failed to get project directories"))?;
+
+        let models_dir = dirs.data_dir().join("models").join("bge-small-en-v1.5");
+        let model_path = models_dir.join("model.onnx");
+        let tokenizer_path = models_dir.join("tokenizer.json");
+
+        if !model_path.exists() || !tokenizer_path.exists() {
+            anyhow::bail!(
+                "Model files not found at {:?}. Please download bge-small-en-v1.5 model first.",
+                models_dir
+            );
+        }
+
+        Ok(OnnxEmbedder::new(&model_path, &tokenizer_path)?)
+    }
+
+    fn discover_python_files(&self) -> Result<Vec<PathBuf>> {
+        let mut files = Vec::new();
+
+        let exclude_patterns = vec![
+            "__pycache__",
+            ".git",
+            ".venv",
+            "venv",
+            ".mypy_cache",
+            ".pytest_cache",
+            "node_modules",
+            "dist",
+            "build",
+        ];
+
+        for entry in WalkDir::new(&self.project)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|e| {
+                !exclude_patterns
+                    .iter()
+                    .any(|pat| e.path().to_string_lossy().contains(pat))
+            })
+        {
+            let entry = entry?;
+            let path = entry.path();
+
+            if path.is_file() && path.extension().map_or(false, |ext| ext == "py") {
+                files.push(path.to_path_buf());
+            }
+        }
+
+        Ok(files)
+    }
+
+    fn load_file_hashes(&self, path: &Path) -> Result<HashMap<PathBuf, String>> {
+        if !path.exists() {
+            return Ok(HashMap::new());
+        }
+
+        let content = fs::read_to_string(path)?;
+        let hashes: HashMap<PathBuf, String> = serde_json::from_str(&content)?;
+        Ok(hashes)
+    }
+
+    fn save_file_hashes(&self, path: &Path, hashes: &HashMap<PathBuf, String>) -> Result<()> {
+        let content = serde_json::to_string_pretty(hashes)?;
+        fs::write(path, content)?;
+        Ok(())
+    }
+
+    fn compute_file_hashes(&self, files: &[PathBuf]) -> Result<HashMap<PathBuf, String>> {
+        let mut hashes = HashMap::new();
+
+        for file in files {
+            let content = fs::read(file)?;
+            let mut hasher = Sha256::new();
+            hasher.update(&content);
+            let hash = format!("{:x}", hasher.finalize());
+            hashes.insert(file.clone(), hash);
+        }
+
+        Ok(hashes)
+    }
+
+    fn find_changed_files(
+        &self,
+        files: &[PathBuf],
+        stored_hashes: &HashMap<PathBuf, String>,
+        current_hashes: &HashMap<PathBuf, String>,
+    ) -> Result<Vec<PathBuf>> {
+        let mut changed = Vec::new();
+
+        for file in files {
+            let current_hash = current_hashes.get(file);
+            let stored_hash = stored_hashes.get(file);
+
+            if current_hash != stored_hash {
+                changed.push(file.clone());
+            }
+        }
+
+        Ok(changed)
+    }
+
+    fn save_metadata(&self, storage_dir: &Path, node_count: usize, edge_count: usize, file_count: usize) -> Result<()> {
+        let metadata = serde_json::json!({
+            "name": self.project.file_name().and_then(|s| s.to_str()).unwrap_or("unknown"),
+            "root_path": self.project.canonicalize()?,
+            "created_at": chrono::Utc::now().to_rfc3339(),
+            "last_indexed_at": chrono::Utc::now().to_rfc3339(),
+            "node_count": node_count,
+            "edge_count": edge_count,
+            "indexed_files": file_count,
+            "config": {
+                "include_dependencies": self.include_deps,
+                "exclude_patterns": ["__pycache__", ".git", "venv"]
+            }
+        });
+
+        let metadata_file = storage_dir.join("metadata.json");
+        fs::write(metadata_file, serde_json::to_string_pretty(&metadata)?)?;
+
+        Ok(())
+    }
+}
