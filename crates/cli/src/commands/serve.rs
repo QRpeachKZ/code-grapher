@@ -4,7 +4,6 @@ use code_grapher_embedder::OnnxEmbedder;
 use code_grapher_mcp_server::{StdioServer, ToolRegistry};
 use code_grapher_storage::{LanceDbVectorStore, load_graph};
 use sha2::{Digest, Sha256};
-use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::RwLock;

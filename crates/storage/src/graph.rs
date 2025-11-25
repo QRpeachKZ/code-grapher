@@ -3,7 +3,6 @@ use code_grapher_core::{
     SubGraph,
 };
 use petgraph::graph::{DiGraph, NodeIndex};
-use petgraph::visit::EdgeRef;
 use petgraph::Direction as PetDirection;
 use std::collections::HashMap;
 use std::path::Path;

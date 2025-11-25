@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tree_sitter::{Node, Parser as TSParser, Query, QueryCursor};
+use tree_sitter::{Node, Parser as TSParser};
 use uuid::Uuid;
 
 pub struct PythonParser {
