@@ -74,6 +74,12 @@ tower-http = { version = "0.5", features = ["cors", "trace"] }
 # Search
 tantivy = "0.22"
 
+# ML/Reranking (Candle with Metal for Apple Silicon)
+candle-core = { version = "0.8", features = ["metal"] }
+candle-nn = "0.8"
+candle-transformers = "0.8"
+hf-hub = "0.3"
+
 # Utilities
 walkdir = "2.4"
 sha2 = "0.10"

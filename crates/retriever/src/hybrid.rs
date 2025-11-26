@@ -1,5 +1,7 @@
 use code_grapher_core::{Embedder, Result, SearchResult, TextStore, VectorStore};
 use crate::fusion::ReciprocalRankFusion;
+use crate::reranker::Reranker;
+use std::sync::Arc;
 
 /// Hybrid search combining BM25 lexical search with semantic vector search
 ///
@@ -7,11 +9,15 @@ use crate::fusion::ReciprocalRankFusion;
 /// This provides the best of both worlds:
 /// - BM25 excels at exact identifier matches
 /// - Vector search excels at semantic similarity
+///
+/// Optionally includes cross-encoder reranking as a final stage for
+/// improved relevance scoring.
 pub struct HybridSearch<'a> {
     embedder: &'a dyn Embedder,
     vector_store: &'a dyn VectorStore,
     text_store: &'a dyn TextStore,
     fusion: ReciprocalRankFusion,
+    reranker: Option<Arc<dyn Reranker>>,
     vector_weight: f32,
     bm25_weight: f32,
 }
@@ -30,9 +36,16 @@ impl<'a> HybridSearch<'a> {
             vector_store,
             text_store,
             fusion: ReciprocalRankFusion::new(),
+            reranker: None,
             vector_weight: 1.0,
             bm25_weight: 1.0,
         }
+    }
+
+    /// Add a reranker to the hybrid search pipeline
+    pub fn with_reranker(mut self, reranker: Arc<dyn Reranker>) -> Self {
+        self.reranker = Some(reranker);
+        self
     }
 
     /// Create hybrid search with custom RRF k parameter
@@ -47,6 +60,7 @@ impl<'a> HybridSearch<'a> {
             vector_store,
             text_store,
             fusion: ReciprocalRankFusion::with_k(k),
+            reranker: None,
             vector_weight: 1.0,
             bm25_weight: 1.0,
         }
@@ -102,8 +116,15 @@ impl<'a> HybridSearch<'a> {
             ])
         };
 
-        // Return top k results
-        Ok(fused.into_iter().take(k).collect())
+        // Apply reranking if available
+        if let Some(ref reranker) = self.reranker {
+            // Retrieve top 50 for reranking (or 5x k if k > 10)
+            let rerank_candidates = fused.into_iter().take((k * 5).max(50)).collect();
+            reranker.rerank(query, rerank_candidates, k).await
+        } else {
+            // Return top k results without reranking
+            Ok(fused.into_iter().take(k).collect())
+        }
     }
 
     /// Search using only vector similarity

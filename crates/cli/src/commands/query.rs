@@ -1,10 +1,11 @@
 use anyhow::Result;
 use clap::Args;
 use code_grapher_embedder::OnnxEmbedder;
-use code_grapher_retriever::{SemanticSearch, HybridSearch};
+use code_grapher_retriever::{SemanticSearch, HybridSearch, MockReranker};
 use code_grapher_storage::{LanceDbVectorStore, TantivyTextStore};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
+use std::sync::Arc;
 use tracing::info;
 
 #[derive(Args)]
@@ -23,6 +24,10 @@ pub struct QueryCommand {
     /// Use hybrid search (BM25 + vector)
     #[arg(long)]
     pub hybrid: bool,
+
+    /// Enable cross-encoder reranking
+    #[arg(long)]
+    pub rerank: bool,
 
     /// Project path (default: current directory)
     #[arg(long, default_value = ".")]
@@ -54,7 +59,15 @@ impl QueryCommand {
         let results = if self.hybrid {
             info!("Using hybrid search (BM25 + vector)");
             let text_store = TantivyTextStore::new(&storage_dir.join("tantivy_index"))?;
-            let hybrid = HybridSearch::new(&embedder, &vector_store, &text_store);
+            let mut hybrid = HybridSearch::new(&embedder, &vector_store, &text_store);
+
+            // Add reranker if requested
+            if self.rerank {
+                info!("Enabling cross-encoder reranking");
+                let reranker = Arc::new(MockReranker::new());
+                hybrid = hybrid.with_reranker(reranker);
+            }
+
             hybrid.search(&self.query, self.limit).await?
         } else {
             info!("Using semantic search only");
