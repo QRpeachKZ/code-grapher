@@ -52,6 +52,22 @@ pub trait VectorStore: Send + Sync {
     async fn get_all(&self) -> Result<Vec<CodeNode>>;
 }
 
+/// Text search store trait for BM25/lexical search
+#[async_trait]
+pub trait TextStore: Send + Sync {
+    /// Index nodes for text search
+    async fn index(&self, nodes: &[CodeNode]) -> Result<()>;
+
+    /// Search using BM25 scoring
+    async fn search(&self, query: &str, k: usize) -> Result<Vec<SearchResult>>;
+
+    /// Delete nodes by ID
+    async fn delete(&self, ids: &[NodeId]) -> Result<()>;
+
+    /// Commit pending changes (for Tantivy)
+    async fn commit(&self) -> Result<()>;
+}
+
 /// Graph store trait for dependency graph operations
 pub trait GraphStore: Send + Sync {
     /// Add a node to the graph

@@ -1,8 +1,8 @@
 use anyhow::Result;
 use clap::Args;
 use code_grapher_embedder::OnnxEmbedder;
-use code_grapher_retriever::SemanticSearch;
-use code_grapher_storage::LanceDbVectorStore;
+use code_grapher_retriever::{SemanticSearch, HybridSearch};
+use code_grapher_storage::{LanceDbVectorStore, TantivyTextStore};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use tracing::info;
@@ -19,6 +19,10 @@ pub struct QueryCommand {
     /// Output as JSON
     #[arg(long)]
     pub json: bool,
+
+    /// Use hybrid search (BM25 + vector)
+    #[arg(long)]
+    pub hybrid: bool,
 
     /// Project path (default: current directory)
     #[arg(long, default_value = ".")]
@@ -46,9 +50,17 @@ impl QueryCommand {
         )
         .await?;
 
-        // Perform search
-        let search = SemanticSearch::new(&embedder, &vector_store);
-        let results = search.search(&self.query, self.limit).await?;
+        // Perform search (hybrid or semantic only)
+        let results = if self.hybrid {
+            info!("Using hybrid search (BM25 + vector)");
+            let text_store = TantivyTextStore::new(&storage_dir.join("tantivy_index"))?;
+            let hybrid = HybridSearch::new(&embedder, &vector_store, &text_store);
+            hybrid.search(&self.query, self.limit).await?
+        } else {
+            info!("Using semantic search only");
+            let search = SemanticSearch::new(&embedder, &vector_store);
+            search.search(&self.query, self.limit).await?
+        };
 
         // Output results
         if self.json {

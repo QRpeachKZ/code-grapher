@@ -71,6 +71,9 @@ axum = "0.7"
 tower = "0.4"
 tower-http = { version = "0.5", features = ["cors", "trace"] }
 
+# Search
+tantivy = "0.22"
+
 # Utilities
 walkdir = "2.4"
 sha2 = "0.10"

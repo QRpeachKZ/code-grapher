@@ -1,8 +1,8 @@
 use anyhow::Result;
 use clap::Args;
-use code_grapher_core::{Embedder, GraphStore, VectorStore, ProjectInfo, ProjectRegistry};
+use code_grapher_core::{Embedder, GraphStore, VectorStore, TextStore, ProjectInfo, ProjectRegistry};
 use code_grapher_embedder::OnnxEmbedder;
-use code_grapher_storage::{LanceDbVectorStore, PetGraphStore, save_graph};
+use code_grapher_storage::{LanceDbVectorStore, PetGraphStore, TantivyTextStore, save_graph};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
@@ -50,6 +50,7 @@ impl IndexCommand {
             "code_nodes",
         )
         .await?;
+        let text_store = TantivyTextStore::new(&storage_dir.join("tantivy_index"))?;
         let mut graph_store = PetGraphStore::new();
 
         // Discover all supported files (Python + Rust)
@@ -135,6 +136,11 @@ impl IndexCommand {
         // Store in vector database
         info!("Storing in vector database...");
         vector_store.upsert(&all_nodes, &embeddings).await?;
+
+        // Index in BM25 text store
+        info!("Building BM25 text index...");
+        text_store.index(&all_nodes).await?;
+        text_store.commit().await?;
 
         // Build graph
         info!("Building dependency graph...");
