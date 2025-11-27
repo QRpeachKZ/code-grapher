@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use candle_core::{Device, Tensor, DType};
 use candle_nn::VarBuilder;
-use candle_transformers::models::bert::{BertModel, Config as BertConfig, HiddenAct};
+use candle_transformers::models::bert::{BertModel, Config as BertConfig};
 use code_grapher_core::{Embedder, Result, CodeGrapherError};
 use std::sync::Arc;
 use tokenizers::Tokenizer;
@@ -40,16 +40,10 @@ impl NomicEmbedder {
     pub async fn with_batch_size(batch_size: usize) -> Result<Self> {
         info!("Initializing Nomic CodeRankEmbed embedder");
 
-        // Initialize Metal device for Apple Silicon
-        let device = Device::new_metal(0).map_err(|e| {
-            CodeGrapherError::EmbeddingError(format!(
-                "Failed to initialize Metal device: {}. Falling back to CPU.",
-                e
-            ))
-        }).unwrap_or_else(|_| {
-            info!("Metal not available, using CPU");
-            Device::Cpu
-        });
+        // Use CPU for stability as Metal layer-norm implementation is missing in candle v0.8
+        // Upgrading candle is blocked by lancedb dependency conflicts.
+        info!("Using CPU device for embedding (Metal disabled due to missing kernels in candle v0.8)");
+        let device = Device::Cpu;
 
         info!("Using device: {:?}", device);
 
@@ -233,8 +227,13 @@ impl NomicEmbedder {
             .sqrt()
             .map_err(|e| CodeGrapherError::EmbeddingError(format!("Failed to sqrt: {}", e)))?;
 
-        // Divide by norm
-        let normalized = embedding.div(&norm).map_err(|e| {
+        // Extract scalar value to avoid broadcasting issues
+        let norm_val = norm.to_scalar::<f32>().map_err(|e| {
+            CodeGrapherError::EmbeddingError(format!("Failed to get norm scalar: {}", e))
+        })?;
+
+        // Divide by scalar
+        let normalized = (embedding / (norm_val as f64)).map_err(|e| {
             CodeGrapherError::EmbeddingError(format!("Failed to normalize: {}", e))
         })?;
 

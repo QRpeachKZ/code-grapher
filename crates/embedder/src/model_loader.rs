@@ -24,11 +24,11 @@ impl EmbeddingModelConfig {
     }
 
     /// Nomic CodeRankEmbed replacement
-    /// Using sentence-transformers/all-MiniLM-L6-v2 ONNX (384 dims)
+    /// Using BAAI/bge-base-en-v1.5 (768 dims, standard BERT)
     pub fn nomic_coderank() -> Self {
         Self {
-            repo_id: "sentence-transformers/all-MiniLM-L6-v2".to_string(),
-            model_file: "onnx/model.onnx".to_string(),
+            repo_id: "BAAI/bge-base-en-v1.5".to_string(),
+            model_file: "model.safetensors".to_string(),
             tokenizer_file: "tokenizer.json".to_string(),
             config_file: "config.json".to_string(),
         }
@@ -82,39 +82,106 @@ impl EmbeddingModelLoader {
                 // Fallback: try to get from cache or download directly
                 debug!("hf-hub failed to get tokenizer: {}. Checking cache...", e);
 
-                // Check if already in cache from previous successful download
                 let cache_path = std::path::PathBuf::from(format!(
                     "{}/.cache/huggingface/hub/models--{}/snapshots",
                     std::env::var("HOME").unwrap_or_default(),
                     config.repo_id.replace("/", "--")
                 ));
 
+                let mut cached_file = None;
                 if cache_path.exists() {
-                    // Find the latest snapshot
                     if let Ok(entries) = std::fs::read_dir(&cache_path) {
                         for entry in entries.filter_map(|e| e.ok()) {
-                            let tokenizer_file = entry.path().join(&config.tokenizer_file);
-                            if tokenizer_file.exists() {
-                                info!("Found tokenizer in cache: {:?}", tokenizer_file);
-                                return Ok((model_path, tokenizer_file, PathBuf::new()));
+                            let f = entry.path().join(&config.tokenizer_file);
+                            if f.exists() {
+                                info!("Found tokenizer in cache: {:?}", f);
+                                cached_file = Some(f);
+                                break;
                             }
                         }
                     }
                 }
 
-                return Err(anyhow::anyhow!("Failed to download tokenizer: {}", config.tokenizer_file));
+                if let Some(f) = cached_file {
+                    f
+                } else {
+                    // Fallback 2: Try curling it directly
+                    let fallback_path = self.cache_dir
+                        .join(config.repo_id.replace("/", "_"))
+                        .join(&config.tokenizer_file);
+                    
+                    if let Some(parent) = fallback_path.parent() {
+                        std::fs::create_dir_all(parent).ok();
+                    }
+
+                    let url = format!("https://huggingface.co/{}/resolve/main/{}", config.repo_id, config.tokenizer_file);
+                    info!("Attempting fallback download via curl: {}", url);
+
+                    let status = std::process::Command::new("curl")
+                        .arg("-L")
+                        .arg("-o")
+                        .arg(&fallback_path)
+                        .arg(&url)
+                        .arg("-s")
+                        .status();
+
+                    if let Ok(status) = status {
+                        if status.success() && fallback_path.exists() {
+                            info!("Fallback download successful: {:?}", fallback_path);
+                            fallback_path
+                        } else {
+                            return Err(anyhow::anyhow!("Failed to download tokenizer: {} - {}", config.tokenizer_file, e));
+                        }
+                    } else {
+                        return Err(anyhow::anyhow!("Failed to execute curl for tokenizer: {}", e));
+                    }
+                }
             }
         };
 
         // Download config
         info!("Downloading config: {}", config.config_file);
-        let config_path = repo
-            .get(&config.config_file)
-            .with_context(|| format!("Failed to download config: {}", config.config_file))?;
+        let config_path = match repo.get(&config.config_file) {
+            Ok(path) => path,
+            Err(e) => {
+                debug!("hf-hub failed to get config: {}. Checking cache...", e);
+                 // Fallback 2: Try curling it directly
+                let fallback_path = self.cache_dir
+                    .join(config.repo_id.replace("/", "_"))
+                    .join(&config.config_file);
+                
+                if let Some(parent) = fallback_path.parent() {
+                    std::fs::create_dir_all(parent).ok();
+                }
+
+                let url = format!("https://huggingface.co/{}/resolve/main/{}", config.repo_id, config.config_file);
+                info!("Attempting fallback download via curl: {}", url);
+
+                let status = std::process::Command::new("curl")
+                    .arg("-L")
+                    .arg("-o")
+                    .arg(&fallback_path)
+                    .arg(&url)
+                    .arg("-s")
+                    .status();
+
+                if let Ok(status) = status {
+                    if status.success() && fallback_path.exists() {
+                        info!("Fallback download successful: {:?}", fallback_path);
+                        fallback_path
+                    } else {
+                         return Err(anyhow::anyhow!("Failed to download config: {} - {}", config.config_file, e));
+                    }
+                } else {
+                     return Err(anyhow::anyhow!("Failed to execute curl for config: {}", e));
+                }
+            }
+        };
 
         info!("Model files loaded successfully");
 
         Ok((model_path, tokenizer_path, config_path))
+
     }
 
     /// Get the cache directory path
@@ -158,7 +225,7 @@ mod tests {
     #[test]
     fn test_nomic_coderank_config() {
         let config = EmbeddingModelConfig::nomic_coderank();
-        assert_eq!(config.repo_id, "sentence-transformers/all-mpnet-base-v2");
+        assert_eq!(config.repo_id, "BAAI/bge-base-en-v1.5");
         assert_eq!(config.model_file, "model.safetensors");
     }
 

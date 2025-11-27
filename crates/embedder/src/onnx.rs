@@ -80,11 +80,6 @@ impl OnnxEmbedder {
     #[cfg(not(target_os = "macos"))]
     fn create_session(model_path: &Path) -> Result<Session> {
         info!("Using CPU execution provider");
-        Self::create_cpu_session(model_path)
-    }
-
-    /// Create CPU-only session (fallback)
-    fn create_cpu_session(model_path: &Path) -> Result<Session> {
         Session::builder()
             .map_err(|e| CodeGrapherError::EmbeddingError(format!("Failed to create session builder: {}", e)))?
             .with_optimization_level(GraphOptimizationLevel::Level3)

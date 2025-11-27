@@ -78,7 +78,7 @@ tantivy = "0.22"
 candle-core = { version = "0.8", features = ["metal"] }
 candle-nn = "0.8"
 candle-transformers = "0.8"
-hf-hub = "0.3"
+hf-hub = "0.3.2"
 
 # Utilities
 walkdir = "2.4"

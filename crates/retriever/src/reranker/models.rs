@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use hf_hub::{api::sync::Api, Repo, RepoType};
 use std::path::{Path, PathBuf};
-use tracing::{info, warn};
+use tracing::info;
 
 /// Configuration for reranking models
 #[derive(Debug, Clone)]

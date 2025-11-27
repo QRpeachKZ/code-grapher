@@ -16,7 +16,6 @@ pub struct TantivyTextStore {
     index: Index,
     reader: IndexReader,
     writer: Arc<RwLock<IndexWriter>>,
-    schema: Schema,
     fields: TantivyFields,
 }
 
@@ -84,7 +83,6 @@ impl TantivyTextStore {
             index,
             reader,
             writer: Arc::new(RwLock::new(writer)),
-            schema,
             fields,
         })
     }

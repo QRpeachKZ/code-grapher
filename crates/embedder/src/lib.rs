@@ -29,7 +29,7 @@ impl EmbeddingModel {
     pub fn dimension(&self) -> usize {
         match self {
             EmbeddingModel::BgeSmall => 384,
-            EmbeddingModel::NomicCodeRank => 384,  // Using all-MiniLM-L6-v2 via ONNX
+            EmbeddingModel::NomicCodeRank => 768,
         }
     }
 
@@ -63,9 +63,8 @@ impl Default for EmbeddingModel {
 /// Create an embedder instance based on model type
 pub async fn create_embedder(model: EmbeddingModel) -> Result<Arc<dyn Embedder>> {
     match model {
-        EmbeddingModel::BgeSmall | EmbeddingModel::NomicCodeRank => {
-            // Both use ONNX embedder with all-MiniLM-L6-v2
-            let config = EmbeddingModelConfig::nomic_coderank();
+        EmbeddingModel::BgeSmall => {
+            let config = EmbeddingModelConfig::bge_small();
             let loader = EmbeddingModelLoader::new().map_err(|e| {
                 CodeGrapherError::EmbeddingError(format!("Failed to create model loader: {}", e))
             })?;
@@ -83,6 +82,10 @@ pub async fn create_embedder(model: EmbeddingModel) -> Result<Arc<dyn Embedder>>
             };
 
             let embedder = OnnxEmbedder::new(&model_path, &tokenizer_path, embedder_config)?;
+            Ok(Arc::new(embedder))
+        }
+        EmbeddingModel::NomicCodeRank => {
+            let embedder = NomicEmbedder::new().await?;
             Ok(Arc::new(embedder))
         }
     }

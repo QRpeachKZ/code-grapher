@@ -19,7 +19,6 @@ pub struct CandleReranker {
     tokenizer: Arc<Tokenizer>,
     device: Device,
     model_name: String,
-    max_length: usize,
 }
 
 impl CandleReranker {
@@ -90,7 +89,6 @@ impl CandleReranker {
             tokenizer: Arc::new(tokenizer),
             device,
             model_name: config.repo_id.clone(),
-            max_length: 512,
         })
     }
 
