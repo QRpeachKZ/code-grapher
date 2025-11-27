@@ -1,7 +1,7 @@
 use anyhow::Result;
 use clap::Args;
-use code_grapher_core::{Embedder, GraphStore, VectorStore, TextStore, ProjectInfo, ProjectRegistry};
-use code_grapher_embedder::OnnxEmbedder;
+use code_grapher_core::{GraphStore, VectorStore, TextStore, ProjectInfo, ProjectRegistry};
+use code_grapher_embedder::{EmbeddingModel, create_embedder};
 use code_grapher_storage::{LanceDbVectorStore, PetGraphStore, TantivyTextStore, save_graph};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -28,6 +28,10 @@ pub struct IndexCommand {
     #[arg(long)]
     pub include_deps: bool,
 
+    /// Embedding model to use (nomic-coderank, bge-small)
+    #[arg(long, default_value = "nomic-coderank")]
+    pub model: String,
+
     /// Verbose output
     #[arg(short, long)]
     pub verbose: bool,
@@ -39,17 +43,42 @@ impl IndexCommand {
 
         info!("Starting indexing of project: {}", self.project.display());
 
+        // Parse embedding model
+        let embedding_model = EmbeddingModel::from_str(&self.model)
+            .map_err(|e| anyhow::anyhow!("Invalid embedding model: {}", e))?;
+
+        info!("Using embedding model: {} ({} dimensions)",
+              embedding_model.as_str(), embedding_model.dimension());
+
         // Get project storage directory
         let storage_dir = self.get_storage_dir()?;
         fs::create_dir_all(&storage_dir)?;
 
-        // Initialize components
-        let embedder = self.create_embedder().await?;
-        let vector_store = LanceDbVectorStore::new(
+        // Initialize embedder
+        let embedder = create_embedder(embedding_model).await?;
+
+        // Initialize vector store with model info
+        let vector_store = LanceDbVectorStore::with_model_info(
             &storage_dir.join("vectors.lance"),
             "code_nodes",
+            Some(embedding_model.as_str().to_string()),
+            Some(embedding_model.dimension()),
         )
         .await?;
+
+        // Check if migration is needed
+        if !self.force && vector_store.needs_migration(embedding_model.as_str(), embedding_model.dimension()) {
+            let stored_model = vector_store.get_model_name().unwrap_or("unknown".to_string());
+            let stored_dim = vector_store.get_dimension().unwrap_or(0);
+
+            warn!("Embedding model mismatch detected:");
+            warn!("  Stored: {} ({} dimensions)", stored_model, stored_dim);
+            warn!("  Current: {} ({} dimensions)", embedding_model.as_str(), embedding_model.dimension());
+            warn!("  Use --force to re-index with the new model");
+
+            anyhow::bail!("Embedding model mismatch. Re-run with --force to migrate.");
+        }
+
         let text_store = TantivyTextStore::new(&storage_dir.join("tantivy_index"))?;
         let mut graph_store = PetGraphStore::new();
 
@@ -196,23 +225,6 @@ impl IndexCommand {
         Ok(data_dir.join("projects").join(project_hash))
     }
 
-    async fn create_embedder(&self) -> Result<OnnxEmbedder> {
-        let dirs = directories::ProjectDirs::from("", "", "code-grapher")
-            .ok_or_else(|| anyhow::anyhow!("Failed to get project directories"))?;
-
-        let models_dir = dirs.data_dir().join("models").join("bge-small-en-v1.5");
-        let model_path = models_dir.join("model.onnx");
-        let tokenizer_path = models_dir.join("tokenizer.json");
-
-        if !model_path.exists() || !tokenizer_path.exists() {
-            anyhow::bail!(
-                "Model files not found at {:?}. Please download bge-small-en-v1.5 model first.",
-                models_dir
-            );
-        }
-
-        Ok(OnnxEmbedder::new(&model_path, &tokenizer_path)?)
-    }
 
     fn discover_supported_files(&self) -> Result<Vec<PathBuf>> {
         let mut files = Vec::new();

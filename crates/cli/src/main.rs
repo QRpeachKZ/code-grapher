@@ -79,6 +79,7 @@ async fn main() -> Result<()> {
                 project: project.clone(),
                 force: false,
                 include_deps: false,
+                model: "nomic-coderank".to_string(),
                 verbose: false,
             };
             index_cmd.execute().await?;

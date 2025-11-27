@@ -364,13 +364,7 @@ impl ToolRegistry {
             output.push_str(&format!("   Score: {:.3}\n", result.score));
 
             // Detect language from file extension
-            let lang = if result.node.file_path.extension().and_then(|s| s.to_str()) == Some("rs") {
-                "rust"
-            } else if result.node.file_path.extension().and_then(|s| s.to_str()) == Some("py") {
-                "python"
-            } else {
-                ""
-            };
+            let lang = detect_language_from_path(&result.node.file_path);
 
             output.push_str(&format!("   ```{}\n", lang));
             output.push_str(&format!("   {}\n", result.node.source_code.replace('\n', "\n   ")));
@@ -413,13 +407,7 @@ impl ToolRegistry {
         }
 
         // Detect language
-        let lang = if node.file_path.extension().and_then(|s| s.to_str()) == Some("rs") {
-            "rust"
-        } else if node.file_path.extension().and_then(|s| s.to_str()) == Some("py") {
-            "python"
-        } else {
-            ""
-        };
+        let lang = detect_language_from_path(&node.file_path);
 
         output.push_str(&format!("Source:\n```{}\n", lang));
         output.push_str(&node.source_code);
@@ -577,7 +565,8 @@ impl ToolRegistry {
             ));
 
             if include_source {
-                output.push_str("   ```python\n");
+                let lang = detect_language_from_path(&n.file_path);
+                output.push_str(&format!("   ```{}\n", lang));
                 output.push_str(&format!("   {}\n", n.source_code.replace('\n', "\n   ")));
                 output.push_str("   ```\n");
             }
@@ -647,7 +636,8 @@ impl ToolRegistry {
             ));
 
             if include_source {
-                output.push_str(&format!("{}```python\n", indent));
+                let lang = detect_language_from_path(&node.file_path);
+                output.push_str(&format!("{}```{}\n", indent, lang));
                 output.push_str(&format!("{}{}\n", indent, node.source_code.replace('\n', &format!("\n{}", indent))));
                 output.push_str(&format!("{}```\n", indent));
             }
@@ -706,5 +696,23 @@ impl ToolRegistry {
         }
 
         Ok(ToolResult::success(output))
+    }
+}
+
+/// Helper function to detect language from file extension
+fn detect_language_from_path(file_path: &std::path::Path) -> &'static str {
+    match file_path.extension().and_then(|s| s.to_str()) {
+        Some("rs") => "rust",
+        Some("py") => "python",
+        Some("js") => "javascript",
+        Some("ts") => "typescript",
+        Some("jsx") => "javascript",
+        Some("tsx") => "typescript",
+        Some("go") => "go",
+        Some("java") => "java",
+        Some("cpp") | Some("cc") | Some("cxx") => "cpp",
+        Some("c") => "c",
+        Some("h") | Some("hpp") => "cpp",
+        _ => "",
     }
 }

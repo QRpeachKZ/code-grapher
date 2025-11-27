@@ -1,7 +1,7 @@
 use anyhow::Result;
 use clap::Args;
-use code_grapher_core::ProjectRegistry;
-use code_grapher_embedder::OnnxEmbedder;
+use code_grapher_core::{ProjectRegistry, HardwareProfile};
+use code_grapher_embedder::{OnnxEmbedder, HardwareProfileExt};
 use code_grapher_mcp_server::{StdioServer, ToolRegistry, ProjectManager};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -77,6 +77,7 @@ impl ServeCommand {
                 project: self.project.clone(),
                 force: false,
                 include_deps: false,
+                model: "nomic-coderank".to_string(),
                 verbose: false,
             };
             index_cmd.execute().await?;
@@ -149,6 +150,8 @@ impl ServeCommand {
             );
         }
 
-        Ok(OnnxEmbedder::new(&model_path, &tokenizer_path)?)
+        // Use Air profile config for bge-small-en-v1.5
+        let config = HardwareProfile::Air.embedder_config();
+        Ok(OnnxEmbedder::new(&model_path, &tokenizer_path, config)?)
     }
 }

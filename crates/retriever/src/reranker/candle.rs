@@ -120,8 +120,13 @@ impl CandleReranker {
             code_grapher_core::CodeGrapherError::StorageError(format!("Failed to create attention mask: {}", e))
         })?;
 
-        // Forward pass through model (BERT requires 3 args: input_ids, attention_mask, token_type_ids)
-        let output = self.model.forward(&token_ids, &attention_mask, None).map_err(|e| {
+        // Create token type IDs (all zeros for single sequence)
+        let token_type_ids = Tensor::zeros_like(&token_ids).map_err(|e| {
+            code_grapher_core::CodeGrapherError::StorageError(format!("Failed to create token type IDs: {}", e))
+        })?;
+
+        // Forward pass through model (BERT requires 3 args: input_ids, token_type_ids, attention_mask as Option)
+        let output = self.model.forward(&token_ids, &token_type_ids, Some(&attention_mask)).map_err(|e| {
             code_grapher_core::CodeGrapherError::StorageError(format!("Model forward pass failed: {}", e))
         })?;
 

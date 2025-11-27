@@ -1,6 +1,7 @@
 use anyhow::Result;
 use clap::Args;
-use code_grapher_embedder::OnnxEmbedder;
+use code_grapher_core::HardwareProfile;
+use code_grapher_embedder::{OnnxEmbedder, HardwareProfileExt};
 use code_grapher_retriever::{SemanticSearch, HybridSearch, MockReranker};
 use code_grapher_storage::{LanceDbVectorStore, TantivyTextStore};
 use sha2::{Digest, Sha256};
@@ -164,6 +165,8 @@ impl QueryCommand {
             );
         }
 
-        Ok(OnnxEmbedder::new(&model_path, &tokenizer_path)?)
+        // Use Air profile config for bge-small-en-v1.5
+        let config = HardwareProfile::Air.embedder_config();
+        Ok(OnnxEmbedder::new(&model_path, &tokenizer_path, config)?)
     }
 }

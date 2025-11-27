@@ -27,3 +27,6 @@ petgraph = { workspace = true }
 # Utilities
 sha2 = { workspace = true }
 chrono = { workspace = true }
+
+# Logging
+tracing = { workspace = true }

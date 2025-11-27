@@ -12,13 +12,29 @@ use std::fs;
 pub struct LanceDbVectorStore {
     nodes: Arc<RwLock<HashMap<NodeId, (CodeNode, Vec<f32>)>>>,
     db_path: PathBuf,
+    /// Expected embedding dimension (for validation)
+    expected_dimension: Option<usize>,
+    /// Embedding model name (for migration detection)
+    model_name: Option<String>,
 }
 
 impl LanceDbVectorStore {
     pub async fn new(db_path: &Path, _table_name: &str) -> Result<Self> {
-        let store = Self {
+        Self::with_model_info(db_path, _table_name, None, None).await
+    }
+
+    /// Create a new vector store with model information
+    pub async fn with_model_info(
+        db_path: &Path,
+        _table_name: &str,
+        model_name: Option<String>,
+        expected_dimension: Option<usize>,
+    ) -> Result<Self> {
+        let mut store = Self {
             nodes: Arc::new(RwLock::new(HashMap::new())),
             db_path: db_path.parent().unwrap_or(Path::new(".")).to_path_buf(),
+            expected_dimension,
+            model_name,
         };
 
         // Try to load existing vectors from disk
@@ -27,11 +43,47 @@ impl LanceDbVectorStore {
         Ok(store)
     }
 
+    /// Get the stored model name (if any)
+    pub fn get_model_name(&self) -> Option<String> {
+        self.model_name.clone()
+    }
+
+    /// Get the embedding dimension
+    pub fn get_dimension(&self) -> Option<usize> {
+        // If we have expected dimension, return that
+        if let Some(dim) = self.expected_dimension {
+            return Some(dim);
+        }
+
+        // Otherwise, infer from stored embeddings
+        let store = self.nodes.read().unwrap();
+        store.values().next().map(|(_, embedding)| embedding.len())
+    }
+
+    /// Check if the store needs migration (different model or dimension)
+    pub fn needs_migration(&self, new_model: &str, new_dimension: usize) -> bool {
+        // Check model name
+        if let Some(stored_model) = &self.model_name {
+            if stored_model != new_model {
+                return true;
+            }
+        }
+
+        // Check dimension
+        if let Some(stored_dim) = self.get_dimension() {
+            if stored_dim != new_dimension {
+                return true;
+            }
+        }
+
+        false
+    }
+
     fn get_vectors_file(&self) -> PathBuf {
         self.db_path.join("vectors.json")
     }
 
-    fn load_from_disk(&self) -> std::io::Result<()> {
+    fn load_from_disk(&mut self) -> std::io::Result<()> {
         let vectors_file = self.get_vectors_file();
         if !vectors_file.exists() {
             return Ok(());
@@ -40,6 +92,14 @@ impl LanceDbVectorStore {
         let data = fs::read_to_string(&vectors_file)?;
         let stored_data: serde_json::Value = serde_json::from_str(&data)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+
+        // Load metadata
+        if let Some(model) = stored_data.get("model_name").and_then(|v| v.as_str()) {
+            self.model_name = Some(model.to_string());
+        }
+        if let Some(dim) = stored_data.get("dimension").and_then(|v| v.as_u64()) {
+            self.expected_dimension = Some(dim as usize);
+        }
 
         let mut nodes = self.nodes.write().unwrap();
 
@@ -73,10 +133,18 @@ impl LanceDbVectorStore {
             }));
         }
 
-        let data = serde_json::json!({
+        let mut data = serde_json::json!({
             "vectors": vectors_data,
             "count": vectors_data.len(),
         });
+
+        // Add metadata
+        if let Some(model_name) = &self.model_name {
+            data["model_name"] = serde_json::json!(model_name);
+        }
+        if let Some(dimension) = self.expected_dimension {
+            data["dimension"] = serde_json::json!(dimension);
+        }
 
         let vectors_file = self.get_vectors_file();
         let json_str = serde_json::to_string_pretty(&data)
