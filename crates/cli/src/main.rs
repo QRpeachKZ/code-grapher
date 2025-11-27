@@ -89,6 +89,7 @@ async fn main() -> Result<()> {
                 project,
                 transport: "stdio".to_string(),
                 port: 3000,
+                model: "nomic-coderank".to_string(),
             };
             serve_cmd.execute().await
         }
