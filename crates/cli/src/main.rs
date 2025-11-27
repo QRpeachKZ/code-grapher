@@ -1,0 +1,96 @@
+mod commands;
+mod parser_factory;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use commands::{IndexCommand, QueryCommand, ServeCommand, ProjectsCommand};
+use tracing_subscriber::{fmt, EnvFilter};
+
+#[derive(Parser)]
+#[command(name = "code-grapher")]
+#[command(about = "Local Graph RAG for code indexing", long_about = None)]
+#[command(version)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Index the current project
+    Index(IndexCommand),
+
+    /// Start the MCP server
+    Serve(ServeCommand),
+
+    /// Quick search without starting server
+    Query(QueryCommand),
+
+    /// Manage indexed projects
+    Projects(ProjectsCommand),
+
+    /// Index and start server (convenience command)
+    Start {
+        /// Project path (default: current directory)
+        #[arg(long, default_value = ".")]
+        project: std::path::PathBuf,
+    },
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+
+    // Initialize logging (skip for serve command to avoid interfering with MCP protocol)
+    match &cli.command {
+        Commands::Serve(_) => {
+            // For serve command, disable logging to avoid mixing with MCP JSON output
+            // Redirect to stderr without colors
+            let filter = EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("warn"));
+
+            fmt()
+                .with_env_filter(filter)
+                .with_target(false)
+                .with_writer(std::io::stderr)
+                .with_ansi(false)
+                .init();
+        }
+        _ => {
+            // For other commands, use normal logging with colors
+            let filter = EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("info"));
+
+            fmt()
+                .with_env_filter(filter)
+                .with_target(false)
+                .init();
+        }
+    }
+
+    match cli.command {
+        Commands::Index(cmd) => cmd.execute().await,
+        Commands::Serve(cmd) => cmd.execute().await,
+        Commands::Query(cmd) => cmd.execute().await,
+        Commands::Projects(cmd) => cmd.execute().await,
+        Commands::Start { project } => {
+            // First index
+            let index_cmd = IndexCommand {
+                project: project.clone(),
+                force: false,
+                include_deps: false,
+                model: "nomic-coderank".to_string(),
+                verbose: false,
+            };
+            index_cmd.execute().await?;
+
+            // Then serve
+            let serve_cmd = ServeCommand {
+                project,
+                transport: "stdio".to_string(),
+                port: 3000,
+            };
+            serve_cmd.execute().await
+        }
+    }
+}

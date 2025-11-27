@@ -1,0 +1,90 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/parser",
+    "crates/embedder",
+    "crates/storage",
+    "crates/retriever",
+    "crates/mcp-server",
+    "crates/cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "MIT"
+repository = "https://github.com/QRpeachKZ/code-grapher"
+
+[workspace.dependencies]
+# Internal crates
+code-grapher-core = { path = "crates/core" }
+code-grapher-parser = { path = "crates/parser" }
+code-grapher-embedder = { path = "crates/embedder" }
+code-grapher-storage = { path = "crates/storage" }
+code-grapher-retriever = { path = "crates/retriever" }
+code-grapher-mcp-server = { path = "crates/mcp-server" }
+
+# Async
+tokio = { version = "1.35", features = ["full"] }
+async-trait = "0.1"
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+rmp-serde = "1.1"  # MessagePack
+
+# Error handling
+thiserror = "1.0"
+anyhow = "1.0"
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+# CLI
+clap = { version = "4.4", features = ["derive", "env"] }
+
+# Config
+figment = { version = "0.10", features = ["toml", "env"] }
+
+# IDs
+uuid = { version = "1.6", features = ["v4", "serde"] }
+
+# Parsing
+tree-sitter = "0.20"
+tree-sitter-python = "0.20"
+tree-sitter-rust = "0.20"
+
+# Embeddings
+ort = { version = "2.0.0-rc.10", features = ["download-binaries", "coreml"] }  # ONNX Runtime with CoreML
+tokenizers = "0.15"  # HuggingFace tokenizers
+
+# Storage
+lancedb = "0.10"
+arrow = "53.0"
+petgraph = { version = "0.6", features = ["serde-1"] }
+
+# HTTP (for MCP HTTP transport)
+axum = "0.7"
+tower = "0.4"
+tower-http = { version = "0.5", features = ["cors", "trace"] }
+
+# Search
+tantivy = "0.22"
+
+# ML/Reranking (Candle with Metal for Apple Silicon)
+candle-core = { version = "0.8", features = ["metal"] }
+candle-nn = "0.8"
+candle-transformers = "0.8"
+hf-hub = "0.3.2"
+
+# Utilities
+walkdir = "2.4"
+sha2 = "0.10"
+glob = "0.3"
+directories = "5.0"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "5.0"
+reqwest = { version = "0.11", default-features = false, features = ["rustls-tls"] }

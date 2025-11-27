@@ -1,0 +1,45 @@
+[package]
+name = "code-grapher"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "code-grapher"
+path = "src/main.rs"
+
+[dependencies]
+code-grapher-core = { workspace = true }
+code-grapher-parser = { workspace = true }
+code-grapher-embedder = { workspace = true }
+code-grapher-storage = { workspace = true }
+code-grapher-retriever = { workspace = true }
+code-grapher-mcp-server = { workspace = true }
+
+# Async
+tokio = { workspace = true }
+
+# CLI
+clap = { workspace = true }
+
+# Config
+figment = { workspace = true }
+
+# Logging
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+# Serialization
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Error handling
+anyhow = { workspace = true }
+
+# Utilities
+directories = { workspace = true }
+walkdir = { workspace = true }
+sha2 = { workspace = true }
+chrono = "0.4"
