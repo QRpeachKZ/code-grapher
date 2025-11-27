@@ -1,7 +1,7 @@
 use anyhow::Result;
 use clap::Args;
-use code_grapher_core::{ProjectRegistry, HardwareProfile};
-use code_grapher_embedder::{OnnxEmbedder, HardwareProfileExt};
+use code_grapher_core::{ProjectRegistry, Embedder};
+use code_grapher_embedder::{create_embedder, EmbeddingModel};
 use code_grapher_mcp_server::{StdioServer, ToolRegistry, ProjectManager};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -20,6 +20,10 @@ pub struct ServeCommand {
     /// HTTP port (default: 3000)
     #[arg(long, default_value = "3000")]
     pub port: u16,
+
+    /// Embedding model to use (nomic-coderank, bge-small)
+    #[arg(long, default_value = "nomic-coderank")]
+    pub model: String,
 }
 
 impl ServeCommand {
@@ -40,11 +44,18 @@ impl ServeCommand {
 
         let project_registry_arc = Arc::new(RwLock::new(project_registry));
 
+        // Parse embedding model
+        let embedding_model = EmbeddingModel::from_str(&self.model)
+            .map_err(|e| anyhow::anyhow!("Invalid embedding model: {}", e))?;
+
+        eprintln!("Using embedding model: {} ({} dimensions)",
+              embedding_model.as_str(), embedding_model.dimension());
+
         // Create ProjectManager for multi-project support
-        let embedder = self.create_embedder().await?;
+        let embedder = create_embedder(embedding_model).await?;
         let project_manager = ProjectManager::new(
             project_registry_arc.clone(),
-            Arc::new(embedder),
+            embedder.clone(),
             3, // max 3 projects loaded at once
         );
 
@@ -77,7 +88,7 @@ impl ServeCommand {
                 project: self.project.clone(),
                 force: false,
                 include_deps: false,
-                model: "nomic-coderank".to_string(),
+                model: self.model.clone(),
                 verbose: false,
             };
             index_cmd.execute().await?;
@@ -110,7 +121,7 @@ impl ServeCommand {
 
         // Create tool registry with ProjectManager (new multi-project architecture)
         let tool_registry = Arc::new(ToolRegistry::new(
-            Arc::new(self.create_embedder().await?),
+            embedder,
             project_manager_arc.clone(),
             project_registry_arc,
         ));
@@ -133,25 +144,5 @@ impl ServeCommand {
         }
 
         Ok(())
-    }
-
-    async fn create_embedder(&self) -> Result<OnnxEmbedder> {
-        let dirs = directories::ProjectDirs::from("", "", "code-grapher")
-            .ok_or_else(|| anyhow::anyhow!("Failed to get project directories"))?;
-
-        let models_dir = dirs.data_dir().join("models").join("bge-small-en-v1.5");
-        let model_path = models_dir.join("model.onnx");
-        let tokenizer_path = models_dir.join("tokenizer.json");
-
-        if !model_path.exists() || !tokenizer_path.exists() {
-            anyhow::bail!(
-                "Model files not found at {:?}. Please download bge-small-en-v1.5 model first.",
-                models_dir
-            );
-        }
-
-        // Use Air profile config for bge-small-en-v1.5
-        let config = HardwareProfile::Air.embedder_config();
-        Ok(OnnxEmbedder::new(&model_path, &tokenizer_path, config)?)
     }
 }
