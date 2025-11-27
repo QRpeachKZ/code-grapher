@@ -1,7 +1,7 @@
 use anyhow::Result;
 use clap::Args;
-use code_grapher_core::HardwareProfile;
-use code_grapher_embedder::{OnnxEmbedder, HardwareProfileExt};
+use code_grapher_core::Embedder;
+use code_grapher_embedder::{create_embedder, EmbeddingModel};
 use code_grapher_retriever::{SemanticSearch, HybridSearch, MockReranker};
 use code_grapher_storage::{LanceDbVectorStore, TantivyTextStore};
 use sha2::{Digest, Sha256};
@@ -33,6 +33,10 @@ pub struct QueryCommand {
     /// Project path (default: current directory)
     #[arg(long, default_value = ".")]
     pub project: PathBuf,
+    
+    /// Embedding model to use (default: nomic-coderank)
+    #[arg(long, default_value = "nomic-coderank")]
+    pub model: String,
 }
 
 impl QueryCommand {
@@ -49,7 +53,9 @@ impl QueryCommand {
         }
 
         // Load components
-        let embedder = self.create_embedder().await?;
+        let embedding_model = EmbeddingModel::from_str(&self.model)?;
+        let embedder = self.create_embedder(embedding_model).await?;
+        
         let vector_store = LanceDbVectorStore::new(
             &storage_dir.join("vectors.lance"),
             "code_nodes",
@@ -60,7 +66,7 @@ impl QueryCommand {
         let results = if self.hybrid {
             info!("Using hybrid search (BM25 + vector)");
             let text_store = TantivyTextStore::new(&storage_dir.join("tantivy_index"))?;
-            let mut hybrid = HybridSearch::new(&embedder, &vector_store, &text_store);
+            let mut hybrid = HybridSearch::new(embedder.as_ref(), &vector_store, &text_store);
 
             // Add reranker if requested
             if self.rerank {
@@ -72,7 +78,7 @@ impl QueryCommand {
             hybrid.search(&self.query, self.limit).await?
         } else {
             info!("Using semantic search only");
-            let search = SemanticSearch::new(&embedder, &vector_store);
+            let search = SemanticSearch::new(embedder.as_ref(), &vector_store);
             search.search(&self.query, self.limit).await?
         };
 
@@ -150,23 +156,7 @@ impl QueryCommand {
         Ok(data_dir.join("projects").join(project_hash))
     }
 
-    async fn create_embedder(&self) -> Result<OnnxEmbedder> {
-        let dirs = directories::ProjectDirs::from("", "", "code-grapher")
-            .ok_or_else(|| anyhow::anyhow!("Failed to get project directories"))?;
-
-        let models_dir = dirs.data_dir().join("models").join("bge-small-en-v1.5");
-        let model_path = models_dir.join("model.onnx");
-        let tokenizer_path = models_dir.join("tokenizer.json");
-
-        if !model_path.exists() || !tokenizer_path.exists() {
-            anyhow::bail!(
-                "Model files not found at {:?}. Please download bge-small-en-v1.5 model first.",
-                models_dir
-            );
-        }
-
-        // Use Air profile config for bge-small-en-v1.5
-        let config = HardwareProfile::Air.embedder_config();
-        Ok(OnnxEmbedder::new(&model_path, &tokenizer_path, config)?)
+    async fn create_embedder(&self, model: EmbeddingModel) -> Result<Arc<dyn Embedder>> {
+        create_embedder(model).await.map_err(|e| anyhow::anyhow!(e))
     }
 }
