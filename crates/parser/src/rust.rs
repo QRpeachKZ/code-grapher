@@ -195,6 +195,7 @@ impl RustParser {
             },
             source_code,
             docstring,
+            parsed_docstring: None,  // Rust doc comments parsing not implemented yet
             file_hash: file_hash.to_string(),
         })
     }
@@ -400,7 +401,7 @@ fn hello() {
 }
 "#;
 
-        let (nodes, _) = parser.parse(&PathBuf::from("test.rs"), source).unwrap();
+        let nodes = parser.parse_file(&PathBuf::from("test.rs"), source).unwrap();
 
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].name, "hello");
@@ -417,7 +418,7 @@ struct Point {
 }
 "#;
 
-        let (nodes, _) = parser.parse(&PathBuf::from("test.rs"), source).unwrap();
+        let nodes = parser.parse_file(&PathBuf::from("test.rs"), source).unwrap();
 
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].name, "Point");
@@ -433,7 +434,7 @@ trait Animal {
 }
 "#;
 
-        let (nodes, _) = parser.parse(&PathBuf::from("test.rs"), source).unwrap();
+        let nodes = parser.parse_file(&PathBuf::from("test.rs"), source).unwrap();
 
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].name, "Animal");

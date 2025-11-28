@@ -1,6 +1,7 @@
 use code_grapher_core::{
-    CodeEdge, CodeNode, EdgeKind, MethodKind, NodeId, NodeKind, Parser, Result, Span,
+    CodeEdge, CodeNode, EdgeKind, MethodKind, NodeId, NodeKind, Parser, ParsedDocstring, Result, Span,
 };
+use crate::docstring::DocstringParser;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -27,7 +28,7 @@ impl PythonParser {
         Ok(Self { parser: Mutex::new(parser) })
     }
 
-    fn extract_docstring(&self, node: Node, source: &str) -> Option<String> {
+    fn extract_docstring(&self, node: Node, source: &str) -> (Option<String>, Option<ParsedDocstring>) {
         // Look for expression_statement with string as first child
         let mut cursor = node.walk();
         if cursor.goto_first_child() {
@@ -38,13 +39,16 @@ impl PythonParser {
                     if expr_cursor.goto_first_child() {
                         let first_child = expr_cursor.node();
                         if first_child.kind() == "string" {
-                            let text = first_child
-                                .utf8_text(source.as_bytes())
-                                .ok()?
-                                .trim_matches(|c| c == '"' || c == '\'' || c == '\n')
-                                .trim()
-                                .to_string();
-                            return Some(text);
+                            if let Ok(raw_text) = first_child.utf8_text(source.as_bytes()) {
+                                let text = raw_text
+                                    .trim_matches(|c| c == '"' || c == '\'' || c == '\n')
+                                    .trim()
+                                    .to_string();
+
+                                // Parse the docstring into structured format
+                                let parsed = DocstringParser::parse(&text);
+                                return (Some(text), Some(parsed));
+                            }
                         }
                     }
                 }
@@ -54,7 +58,7 @@ impl PythonParser {
                 }
             }
         }
-        None
+        (None, None)
     }
 
     fn extract_decorators(&self, node: Node, source: &str) -> Vec<String> {
@@ -286,10 +290,10 @@ impl Parser for PythonParser {
                     if !class_name.is_empty() {
                         let decorators = parser.extract_decorators(node, source);
                         let bases = parser.extract_class_bases(node, source);
-                        let docstring = if let Some(body) = node.child_by_field_name("body") {
+                        let (docstring, parsed_docstring) = if let Some(body) = node.child_by_field_name("body") {
                             parser.extract_docstring(body, source)
                         } else {
-                            None
+                            (None, None)
                         };
 
                         let qualified_name = parser.build_qualified_name(path, &{
@@ -319,6 +323,7 @@ impl Parser for PythonParser {
                             span,
                             source_code,
                             docstring,
+                            parsed_docstring,
                             file_hash: file_hash.to_string(),
                         });
 
@@ -372,10 +377,10 @@ impl Parser for PythonParser {
                     if !func_name.is_empty() {
                         let decorators = parser.extract_decorators(node, source);
                         let signature = parser.extract_function_signature(node, source);
-                        let docstring = if let Some(body) = node.child_by_field_name("body") {
+                        let (docstring, parsed_docstring) = if let Some(body) = node.child_by_field_name("body") {
                             parser.extract_docstring(body, source)
                         } else {
-                            None
+                            (None, None)
                         };
 
                         let qualified_name = parser.build_qualified_name(path, &{
@@ -428,6 +433,7 @@ impl Parser for PythonParser {
                             span,
                             source_code,
                             docstring,
+                            parsed_docstring,
                             file_hash: file_hash.to_string(),
                         });
                     }

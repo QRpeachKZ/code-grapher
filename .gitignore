@@ -35,5 +35,5 @@ data/
 # IDE
 .claude
 .zed
-CLAUDE.md
-GEMINI.md
+*.md
+!README.md

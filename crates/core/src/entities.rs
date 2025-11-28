@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use crate::docstring::ParsedDocstring;
 
 /// Unique identifier for a node (UUID v4)
 pub type NodeId = uuid::Uuid;
@@ -66,6 +67,7 @@ pub struct CodeNode {
     pub span: Span,
     pub source_code: String,          // Full source code of the node
     pub docstring: Option<String>,
+    pub parsed_docstring: Option<ParsedDocstring>,  // Structured docstring parsing
     pub file_hash: String,            // SHA256 of containing file (for incremental indexing)
 }
 

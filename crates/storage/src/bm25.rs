@@ -28,6 +28,12 @@ struct TantivyFields {
     docstring: Field,
     source_code: Field,
     file_path: Field,
+    // Structured docstring fields
+    doc_summary: Field,
+    doc_params: Field,
+    doc_returns: Field,
+    doc_raises: Field,
+    doc_examples: Field,
 }
 
 impl TantivyTextStore {
@@ -44,6 +50,12 @@ impl TantivyTextStore {
             docstring: schema_builder.add_text_field("docstring", TEXT),
             source_code: schema_builder.add_text_field("source_code", TEXT),
             file_path: schema_builder.add_text_field("file_path", STORED),
+            // Structured docstring fields for better search
+            doc_summary: schema_builder.add_text_field("doc_summary", TEXT),
+            doc_params: schema_builder.add_text_field("doc_params", TEXT),
+            doc_returns: schema_builder.add_text_field("doc_returns", TEXT),
+            doc_raises: schema_builder.add_text_field("doc_raises", TEXT),
+            doc_examples: schema_builder.add_text_field("doc_examples", TEXT),
         };
 
         let schema = schema_builder.build();
@@ -107,6 +119,53 @@ impl TantivyTextStore {
         // Add docstring if present
         if let Some(ref docstring) = node.docstring {
             doc.add_text(self.fields.docstring, docstring);
+        }
+
+        // Add structured docstring fields if parsed docstring exists
+        if let Some(ref parsed) = node.parsed_docstring {
+            // Add summary
+            if !parsed.summary.is_empty() {
+                doc.add_text(self.fields.doc_summary, &parsed.summary);
+            }
+
+            // Add parameter names and descriptions
+            if !parsed.params.is_empty() {
+                let params_text: String = parsed
+                    .params
+                    .iter()
+                    .map(|p| format!("{} {}", p.name, p.description))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                doc.add_text(self.fields.doc_params, &params_text);
+            }
+
+            // Add return description
+            if let Some(ref returns) = parsed.returns {
+                doc.add_text(self.fields.doc_returns, &returns.description);
+            }
+
+            // Add exception types and descriptions
+            if !parsed.raises.is_empty() {
+                let raises_text: String = parsed
+                    .raises
+                    .iter()
+                    .map(|r| format!("{} {}", r.exception_type, r.description))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                doc.add_text(self.fields.doc_raises, &raises_text);
+            }
+
+            // Add examples
+            if !parsed.examples.is_empty() {
+                let examples_text: String = parsed
+                    .examples
+                    .iter()
+                    .map(|e| &e.code)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                doc.add_text(self.fields.doc_examples, &examples_text);
+            }
         }
 
         doc.add_text(self.fields.source_code, &node.source_code);
@@ -200,6 +259,7 @@ impl TextStore for TantivyTextStore {
                             },
                             source_code: String::new(),
                             docstring: None,
+                            parsed_docstring: None,
                             file_hash: String::new(),
                         };
 

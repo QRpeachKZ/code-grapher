@@ -314,6 +314,7 @@ mod tests {
             },
             source_code: String::new(),
             docstring: None,
+            parsed_docstring: None,
             file_hash: String::new(),
         }
     }

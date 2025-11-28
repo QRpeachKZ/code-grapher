@@ -163,6 +163,7 @@ mod tests {
                 },
                 source_code: String::new(),
                 docstring: Some("Test function".to_string()),
+                parsed_docstring: None,
                 file_hash: String::new(),
             },
             score,

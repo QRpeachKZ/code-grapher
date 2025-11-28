@@ -4,6 +4,7 @@ pub mod traits;
 pub mod project_registry;
 pub mod config;
 pub mod hardware;
+pub mod docstring;
 
 // Re-export commonly used types
 pub use entities::*;
@@ -12,3 +13,4 @@ pub use traits::*;
 pub use project_registry::{ProjectInfo, ProjectRegistry};
 pub use config::{CodeGrapherConfig, EmbeddingConfig, IndexingConfig};
 pub use hardware::HardwareProfile;
+pub use docstring::*;
