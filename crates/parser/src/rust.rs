@@ -198,6 +198,7 @@ impl RustParser {
             parsed_docstring: None,  // Rust doc comments parsing not implemented yet
             file_hash: file_hash.to_string(),
             comments: None,
+            chunks: Vec::new(),
         })
     }
 

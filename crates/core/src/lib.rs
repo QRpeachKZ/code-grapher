@@ -7,6 +7,7 @@ pub mod hardware;
 pub mod docstring;
 pub mod comments;
 pub mod dependencies;
+pub mod chunking;
 
 // Re-export commonly used types
 pub use entities::*;
@@ -18,3 +19,4 @@ pub use hardware::HardwareProfile;
 pub use docstring::*;
 pub use comments::*;
 pub use dependencies::*;
+pub use chunking::*;

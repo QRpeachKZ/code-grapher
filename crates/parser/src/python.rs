@@ -2,12 +2,16 @@ use code_grapher_core::{
     CodeEdge, CodeNode, EdgeKind, MethodKind, NodeId, NodeKind, Parser, ParsedDocstring, Result, Span,
 };
 use crate::docstring::DocstringParser;
+use crate::chunker::Chunker;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tree_sitter::{Node, Parser as TSParser};
 use uuid::Uuid;
+
+pub mod chunking;
+use chunking::PythonChunker;
 
 pub struct PythonParser {
     parser: Mutex<TSParser>,
@@ -236,9 +240,12 @@ impl Parser for PythonParser {
         // Track context (current class, etc.)
         let mut context_stack: Vec<String> = Vec::new();
 
+        let chunker = PythonChunker::new(2000); // ~500 tokens
+
         // Recursive function to traverse the tree
         fn traverse(
             parser: &PythonParser,
+            chunker: &PythonChunker,
             node: Node,
             source: &str,
             path: &Path,
@@ -254,6 +261,7 @@ impl Parser for PythonParser {
                         loop {
                             traverse(
                                 parser,
+                                chunker,
                                 cursor.node(),
                                 source,
                                 path,
@@ -314,8 +322,11 @@ impl Parser for PythonParser {
                             end_line: node.end_position().row + 1,
                         };
 
+                        let node_id = Uuid::new_v4();
+                        let chunks = chunker.chunk_node(node, source, node_id, 2000).unwrap_or_default();
+
                         nodes.push(CodeNode {
-                            id: Uuid::new_v4(),
+                            id: node_id,
                             kind: NodeKind::Class { bases, decorators },
                             name: class_name.clone(),
                             qualified_name,
@@ -326,6 +337,7 @@ impl Parser for PythonParser {
                             parsed_docstring,
                             file_hash: file_hash.to_string(),
                             comments: None,
+                            chunks,
                         });
 
                         // Enter class context
@@ -338,6 +350,7 @@ impl Parser for PythonParser {
                                 loop {
                                     traverse(
                                         parser,
+                                        chunker,
                                         body_cursor.node(),
                                         source,
                                         path,
@@ -425,8 +438,11 @@ impl Parser for PythonParser {
                             }
                         };
 
+                        let node_id = Uuid::new_v4();
+                        let chunks = chunker.chunk_node(node, source, node_id, 2000).unwrap_or_default();
+
                         nodes.push(CodeNode {
-                            id: Uuid::new_v4(),
+                            id: node_id,
                             kind,
                             name: func_name,
                             qualified_name,
@@ -437,6 +453,7 @@ impl Parser for PythonParser {
                             parsed_docstring,
                             file_hash: file_hash.to_string(),
                             comments: None,
+                            chunks,
                         });
                     }
                 }
@@ -447,6 +464,7 @@ impl Parser for PythonParser {
                         loop {
                             traverse(
                                 parser,
+                                chunker,
                                 cursor.node(),
                                 source,
                                 path,
@@ -465,6 +483,7 @@ impl Parser for PythonParser {
 
         traverse(
             self,
+            &chunker,
             root,
             content,
             path,
@@ -582,3 +601,7 @@ class Calculator:
         assert!(matches!(nodes[0].kind, NodeKind::Class { .. }));
     }
 }
+
+#[cfg(test)]
+mod chunking_tests;
+

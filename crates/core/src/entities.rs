@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use crate::docstring::ParsedDocstring;
 use crate::comments::{CommentCollection, DocType, FrontMatter, MarkdownSection};
+use crate::chunking::CodeChunk;
 
 /// Unique identifier for a node (UUID v4)
 pub type NodeId = uuid::Uuid;
@@ -83,6 +84,10 @@ pub struct CodeNode {
     pub parsed_docstring: Option<ParsedDocstring>,  // Structured docstring parsing
     pub file_hash: String,            // SHA256 of containing file (for incremental indexing)
     pub comments: Option<CommentCollection>,  // Parsed comments (Phase 2)
+    
+    /// AST-based chunks of the source code
+    #[serde(default)]
+    pub chunks: Vec<CodeChunk>,
 }
 
 impl CodeNode {

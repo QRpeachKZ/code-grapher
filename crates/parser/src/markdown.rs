@@ -63,6 +63,7 @@ impl MarkdownParser {
             parsed_docstring: None,
             file_hash: Self::compute_hash(content),
             comments: None,
+            chunks: Vec::new(),
         })
     }
 
