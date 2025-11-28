@@ -38,6 +38,9 @@ impl ResultRanker {
                 NodeKind::Module => {
                     boost *= 0.9;
                 }
+                NodeKind::Documentation { .. } => {
+                    boost *= 1.0;  // Documentation at baseline
+                }
             }
 
             // Boost direct matches

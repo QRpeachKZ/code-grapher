@@ -1,6 +1,6 @@
 use anyhow::Result;
 use clap::Args;
-use code_grapher_core::{ProjectRegistry, Embedder};
+use code_grapher_core::ProjectRegistry;
 use code_grapher_embedder::{create_embedder, EmbeddingModel};
 use code_grapher_mcp_server::{StdioServer, ToolRegistry, ProjectManager};
 use std::path::PathBuf;

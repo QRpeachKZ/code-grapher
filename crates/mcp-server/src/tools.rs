@@ -625,6 +625,7 @@ impl ToolRegistry {
                 NodeKind::Module => "",
                 NodeKind::Class { .. } => "  ",
                 NodeKind::Function { .. } | NodeKind::Method { .. } => "    ",
+                NodeKind::Documentation { .. } => "",
             };
 
             output.push_str(&format!(

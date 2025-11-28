@@ -43,19 +43,19 @@ impl TantivyTextStore {
         let mut schema_builder = Schema::builder();
 
         let fields = TantivyFields {
-            id: schema_builder.add_text_field("id", STORED),
+            id: schema_builder.add_text_field("id", TEXT | STORED),
             name: schema_builder.add_text_field("name", TEXT | STORED),
             qualified_name: schema_builder.add_text_field("qualified_name", TEXT | STORED),
             signature: schema_builder.add_text_field("signature", TEXT | STORED),
-            docstring: schema_builder.add_text_field("docstring", TEXT),
-            source_code: schema_builder.add_text_field("source_code", TEXT),
-            file_path: schema_builder.add_text_field("file_path", STORED),
+            docstring: schema_builder.add_text_field("docstring", TEXT | STORED),
+            source_code: schema_builder.add_text_field("source_code", TEXT | STORED),
+            file_path: schema_builder.add_text_field("file_path", TEXT | STORED),
             // Structured docstring fields for better search
-            doc_summary: schema_builder.add_text_field("doc_summary", TEXT),
-            doc_params: schema_builder.add_text_field("doc_params", TEXT),
-            doc_returns: schema_builder.add_text_field("doc_returns", TEXT),
-            doc_raises: schema_builder.add_text_field("doc_raises", TEXT),
-            doc_examples: schema_builder.add_text_field("doc_examples", TEXT),
+            doc_summary: schema_builder.add_text_field("doc_summary", TEXT | STORED),
+            doc_params: schema_builder.add_text_field("doc_params", TEXT | STORED),
+            doc_returns: schema_builder.add_text_field("doc_returns", TEXT | STORED),
+            doc_raises: schema_builder.add_text_field("doc_raises", TEXT | STORED),
+            doc_examples: schema_builder.add_text_field("doc_examples", TEXT | STORED),
         };
 
         let schema = schema_builder.build();
@@ -103,73 +103,81 @@ impl TantivyTextStore {
     fn node_to_document(&self, node: &CodeNode) -> TantivyDocument {
         let mut doc = TantivyDocument::default();
 
+        // STORED fields - always required
         doc.add_text(self.fields.id, node.id.to_string());
         doc.add_text(self.fields.name, &node.name);
         doc.add_text(self.fields.qualified_name, &node.qualified_name);
+        doc.add_text(self.fields.file_path, node.file_path.to_string_lossy().as_ref());
 
-        // Add signature if present
-        match &node.kind {
+        // TEXT fields - MUST add all, even if empty, for Tantivy schema consistency
+        // Signature field
+        let signature_text = match &node.kind {
             code_grapher_core::NodeKind::Function { signature, .. }
-            | code_grapher_core::NodeKind::Method { signature, .. } => {
-                doc.add_text(self.fields.signature, signature);
+            | code_grapher_core::NodeKind::Method { signature, .. } => signature.clone(),
+            code_grapher_core::NodeKind::Documentation { sections, .. } => {
+                sections
+                    .iter()
+                    .map(|s| format!("{} {}", s.heading, s.content))
+                    .collect::<Vec<_>>()
+                    .join(" ")
             }
-            _ => {}
-        }
+            _ => String::new(),
+        };
+        doc.add_text(self.fields.signature, &signature_text);
 
-        // Add docstring if present
-        if let Some(ref docstring) = node.docstring {
-            doc.add_text(self.fields.docstring, docstring);
-        }
+        // Docstring field
+        let docstring_text = if let Some(ref docstring) = node.docstring {
+            docstring.clone()
+        } else if let code_grapher_core::NodeKind::Documentation { front_matter, .. } = &node.kind {
+            front_matter
+                .as_ref()
+                .and_then(|fm| fm.description.clone())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        doc.add_text(self.fields.docstring, &docstring_text);
 
-        // Add structured docstring fields if parsed docstring exists
-        if let Some(ref parsed) = node.parsed_docstring {
-            // Add summary
-            if !parsed.summary.is_empty() {
-                doc.add_text(self.fields.doc_summary, &parsed.summary);
-            }
+        // Source code field
+        doc.add_text(self.fields.source_code, &node.source_code);
 
-            // Add parameter names and descriptions
-            if !parsed.params.is_empty() {
-                let params_text: String = parsed
+        // Structured docstring fields - always add, even if empty
+        let (summary, params, returns, raises, examples) = if let Some(ref parsed) = node.parsed_docstring {
+            (
+                parsed.summary.clone(),
+                parsed
                     .params
                     .iter()
                     .map(|p| format!("{} {}", p.name, p.description))
                     .collect::<Vec<_>>()
-                    .join(" ");
-                doc.add_text(self.fields.doc_params, &params_text);
-            }
-
-            // Add return description
-            if let Some(ref returns) = parsed.returns {
-                doc.add_text(self.fields.doc_returns, &returns.description);
-            }
-
-            // Add exception types and descriptions
-            if !parsed.raises.is_empty() {
-                let raises_text: String = parsed
+                    .join(" "),
+                parsed
+                    .returns
+                    .as_ref()
+                    .map(|r| r.description.clone())
+                    .unwrap_or_default(),
+                parsed
                     .raises
                     .iter()
                     .map(|r| format!("{} {}", r.exception_type, r.description))
                     .collect::<Vec<_>>()
-                    .join(" ");
-                doc.add_text(self.fields.doc_raises, &raises_text);
-            }
-
-            // Add examples
-            if !parsed.examples.is_empty() {
-                let examples_text: String = parsed
+                    .join(" "),
+                parsed
                     .examples
                     .iter()
-                    .map(|e| &e.code)
-                    .cloned()
+                    .map(|e| e.code.clone())
                     .collect::<Vec<_>>()
-                    .join(" ");
-                doc.add_text(self.fields.doc_examples, &examples_text);
-            }
-        }
+                    .join(" "),
+            )
+        } else {
+            (String::new(), String::new(), String::new(), String::new(), String::new())
+        };
 
-        doc.add_text(self.fields.source_code, &node.source_code);
-        doc.add_text(self.fields.file_path, node.file_path.to_string_lossy().as_ref());
+        doc.add_text(self.fields.doc_summary, &summary);
+        doc.add_text(self.fields.doc_params, &params);
+        doc.add_text(self.fields.doc_returns, &returns);
+        doc.add_text(self.fields.doc_raises, &raises);
+        doc.add_text(self.fields.doc_examples, &examples);
 
         doc
     }
@@ -261,6 +269,7 @@ impl TextStore for TantivyTextStore {
                             docstring: None,
                             parsed_docstring: None,
                             file_hash: String::new(),
+                            comments: None,
                         };
 
                         results.push(SearchResult {
@@ -326,7 +335,9 @@ mod tests {
             },
             source_code: format!("def {}(): pass", name),
             docstring: Some("Test function".to_string()),
+            parsed_docstring: None,
             file_hash: "abc123".to_string(),
+            comments: None,
         }
     }
 

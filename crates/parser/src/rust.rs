@@ -15,7 +15,7 @@ impl RustParser {
     pub fn new() -> Result<Self> {
         let mut parser = TSParser::new();
         parser
-            .set_language(tree_sitter_rust::language())
+            .set_language(&tree_sitter_rust::LANGUAGE.into())
             .map_err(|e| {
                 code_grapher_core::CodeGrapherError::ParseError {
                     path: "".to_string(),
@@ -197,6 +197,7 @@ impl RustParser {
             docstring,
             parsed_docstring: None,  // Rust doc comments parsing not implemented yet
             file_hash: file_hash.to_string(),
+            comments: None,
         })
     }
 

@@ -316,6 +316,7 @@ mod tests {
             docstring: None,
             parsed_docstring: None,
             file_hash: String::new(),
+            comments: None,
         }
     }
 

@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use crate::docstring::ParsedDocstring;
+use crate::comments::{CommentCollection, DocType, FrontMatter, MarkdownSection};
 
 /// Unique identifier for a node (UUID v4)
 pub type NodeId = uuid::Uuid;
@@ -42,6 +43,17 @@ pub enum NodeKind {
         kind: MethodKind,
         decorators: Vec<String>,
     },
+    /// Documentation file node
+    Documentation {
+        /// Type of documentation
+        doc_type: DocType,
+        /// Parsed sections (headings)
+        sections: Vec<MarkdownSection>,
+        /// Front matter (YAML/TOML at start of file)
+        front_matter: Option<FrontMatter>,
+        /// Word count for relevance scoring
+        word_count: usize,
+    },
 }
 
 impl NodeKind {
@@ -52,6 +64,7 @@ impl NodeKind {
             NodeKind::Class { .. } => "class",
             NodeKind::Function { .. } => "function",
             NodeKind::Method { .. } => "method",
+            NodeKind::Documentation { .. } => "documentation",
         }
     }
 }
@@ -69,6 +82,7 @@ pub struct CodeNode {
     pub docstring: Option<String>,
     pub parsed_docstring: Option<ParsedDocstring>,  // Structured docstring parsing
     pub file_hash: String,            // SHA256 of containing file (for incremental indexing)
+    pub comments: Option<CommentCollection>,  // Parsed comments (Phase 2)
 }
 
 impl CodeNode {
@@ -107,6 +121,10 @@ pub enum EdgeKind {
     Inherits,
     /// Function/Method uses variable/constant
     Uses,
+    /// Documentation describes a code element (Documentation -> Code)
+    Documents,
+    /// Code element is referenced in documentation (Code -> Documentation)
+    ReferencedIn,
 }
 
 impl EdgeKind {
@@ -118,6 +136,8 @@ impl EdgeKind {
             EdgeKind::Contains => "contains",
             EdgeKind::Inherits => "inherits",
             EdgeKind::Uses => "uses",
+            EdgeKind::Documents => "documents",
+            EdgeKind::ReferencedIn => "referenced_in",
         }
     }
 }

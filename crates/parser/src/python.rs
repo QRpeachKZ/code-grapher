@@ -17,7 +17,7 @@ impl PythonParser {
     pub fn new() -> Result<Self> {
         let mut parser = TSParser::new();
         parser
-            .set_language(tree_sitter_python::language())
+            .set_language(&tree_sitter_python::LANGUAGE.into())
             .map_err(|e| {
                 code_grapher_core::CodeGrapherError::ParseError {
                     path: "".to_string(),
@@ -325,6 +325,7 @@ impl Parser for PythonParser {
                             docstring,
                             parsed_docstring,
                             file_hash: file_hash.to_string(),
+                            comments: None,
                         });
 
                         // Enter class context
@@ -435,6 +436,7 @@ impl Parser for PythonParser {
                             docstring,
                             parsed_docstring,
                             file_hash: file_hash.to_string(),
+                            comments: None,
                         });
                     }
                 }
