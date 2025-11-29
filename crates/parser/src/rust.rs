@@ -1,10 +1,11 @@
 use code_grapher_core::{
-    CodeNode, NodeKind, Parser, Result, Span,
+    CodeEdge, CodeNode, EdgeKind, NodeId, NodeKind, Parser, Result, Span,
 };
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tree_sitter::{Node, Parser as TSParser};
+use tree_sitter::{Node, Parser as TSParser, Query, QueryCursor, StreamingIterator};
 use uuid::Uuid;
 
 mod chunking;
@@ -328,6 +329,339 @@ impl RustParser {
         let text = node.utf8_text(source.as_bytes()).unwrap_or("");
         text.contains("async")
     }
+
+    /// Extract call edges from function bodies.
+    ///
+    /// Analyzes the source code of each function node to find
+    /// function calls and creates `EdgeKind::Calls` edges.
+    fn extract_call_edges<'a>(
+        &self,
+        nodes: &[CodeNode],
+        _file_contents: &[(PathBuf, String)],
+        name_to_id: &HashMap<String, NodeId>,
+        simple_name_to_nodes: &HashMap<&str, Vec<&'a CodeNode>>,
+    ) -> Result<Vec<CodeEdge>> {
+        let mut edges = Vec::new();
+
+        // Tree-sitter query for function calls
+        // Matches: identifier() and path::to::function()
+        let call_query = match Query::new(
+            &tree_sitter_rust::LANGUAGE.into(),
+            r#"
+            (call_expression
+              function: (identifier) @func_name)
+            (call_expression
+              function: (scoped_identifier
+                name: (identifier) @scoped_func_name))
+            (call_expression
+              function: (field_expression
+                field: (field_identifier) @method_name))
+            "#,
+        ) {
+            Ok(q) => q,
+            Err(e) => {
+                return Err(code_grapher_core::CodeGrapherError::ParseError {
+                    path: "query".to_string(),
+                    reason: format!("Failed to create call query: {}", e),
+                });
+            }
+        };
+
+        // Process each function node
+        for node in nodes {
+            // Only process functions
+            if !matches!(node.kind, NodeKind::Function { .. }) {
+                continue;
+            }
+
+            // Parse the node's source code
+            let tree = {
+                let mut parser = self.parser.lock().map_err(|e| {
+                    code_grapher_core::CodeGrapherError::ParseError {
+                        path: node.file_path.to_string_lossy().into(),
+                        reason: format!("Lock error: {}", e),
+                    }
+                })?;
+                parser.parse(&node.source_code, None)
+            };
+
+            let Some(tree) = tree else {
+                continue;
+            };
+
+            let mut cursor = QueryCursor::new();
+            let source_bytes = node.source_code.as_bytes();
+
+            let mut matches = cursor.matches(&call_query, tree.root_node(), source_bytes);
+            while let Some(match_) = matches.next() {
+                for capture in match_.captures.iter() {
+                    let called_name = match capture.node.utf8_text(source_bytes) {
+                        Ok(name) => name,
+                        Err(_) => continue,
+                    };
+
+                    // Skip common macros and std functions
+                    if is_rust_builtin(called_name) {
+                        continue;
+                    }
+
+                    // Try to resolve the called function
+                    if let Some(target_id) = self.resolve_call_target(
+                        called_name,
+                        node,
+                        name_to_id,
+                        simple_name_to_nodes,
+                    ) {
+                        // Don't create self-referential edges
+                        if target_id != node.id {
+                            edges.push(CodeEdge {
+                                from_id: node.id,
+                                to_id: target_id,
+                                kind: EdgeKind::Calls,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(edges)
+    }
+
+    /// Resolve a function call to its target node ID.
+    fn resolve_call_target<'a>(
+        &self,
+        called_name: &str,
+        caller: &CodeNode,
+        name_to_id: &HashMap<String, NodeId>,
+        simple_name_to_nodes: &HashMap<&str, Vec<&'a CodeNode>>,
+    ) -> Option<NodeId> {
+        // Try qualified name (same module path)
+        let module_prefix = caller.qualified_name.rsplit_once("::").map(|(m, _)| m).unwrap_or("");
+        let qualified = format!("{}::{}", module_prefix, called_name);
+
+        if let Some(&target_id) = name_to_id.get(&qualified) {
+            return Some(target_id);
+        }
+
+        // Try simple name lookup
+        if let Some(candidates) = simple_name_to_nodes.get(called_name) {
+            // Prefer same file
+            if let Some(same_file) = candidates.iter().find(|n| n.file_path == caller.file_path) {
+                return Some(same_file.id);
+            }
+            // Otherwise first match
+            if let Some(first) = candidates.first() {
+                return Some(first.id);
+            }
+        }
+
+        None
+    }
+
+    /// Extract use/import edges from file contents.
+    fn extract_use_edges<'a>(
+        &self,
+        nodes: &[CodeNode],
+        file_contents: &[(PathBuf, String)],
+        name_to_id: &HashMap<String, NodeId>,
+        simple_name_to_nodes: &HashMap<&str, Vec<&'a CodeNode>>,
+    ) -> Result<Vec<CodeEdge>> {
+        let mut edges = Vec::new();
+
+        // Tree-sitter query for use statements
+        let use_query = match Query::new(
+            &tree_sitter_rust::LANGUAGE.into(),
+            r#"
+            (use_declaration
+              argument: (scoped_identifier) @use_path)
+            (use_declaration
+              argument: (identifier) @use_simple)
+            (use_declaration
+              argument: (use_as_clause
+                path: (scoped_identifier) @use_as_path))
+            "#,
+        ) {
+            Ok(q) => q,
+            Err(e) => {
+                return Err(code_grapher_core::CodeGrapherError::ParseError {
+                    path: "query".to_string(),
+                    reason: format!("Failed to create use query: {}", e),
+                });
+            }
+        };
+
+        for (file_path, content) in file_contents {
+            // Parse the file
+            let tree = {
+                let mut parser = self.parser.lock().map_err(|e| {
+                    code_grapher_core::CodeGrapherError::ParseError {
+                        path: file_path.to_string_lossy().into(),
+                        reason: format!("Lock error: {}", e),
+                    }
+                })?;
+                parser.parse(content, None)
+            };
+
+            let Some(tree) = tree else {
+                continue;
+            };
+
+            // Find functions in this file
+            let file_functions: Vec<&CodeNode> = nodes
+                .iter()
+                .filter(|n| {
+                    n.file_path == *file_path && matches!(n.kind, NodeKind::Function { .. })
+                })
+                .collect();
+
+            let mut cursor = QueryCursor::new();
+            let source_bytes = content.as_bytes();
+
+            let mut matches = cursor.matches(&use_query, tree.root_node(), source_bytes);
+            while let Some(match_) = matches.next() {
+                for capture in match_.captures.iter() {
+                    let use_path: &str = match capture.node.utf8_text(source_bytes) {
+                        Ok(path) => path,
+                        Err(_) => continue,
+                    };
+
+                    // Skip std, crate, super, self
+                    if use_path.starts_with("std::")
+                        || use_path.starts_with("crate::")
+                        || use_path.starts_with("super::")
+                        || use_path.starts_with("self::")
+                    {
+                        continue;
+                    }
+
+                    // Extract the final identifier
+                    let final_name = use_path.rsplit("::").next().unwrap_or(use_path);
+
+                    // Try to find the imported symbol
+                    let use_path_string = use_path.to_string();
+                    let final_name_string = final_name.to_string();
+                    let target_id = if let Some(&id) = name_to_id.get(use_path) {
+                        Some(id)
+                    } else if let Some(candidates) = simple_name_to_nodes.get(final_name) {
+                        candidates.first().map(|n| n.id)
+                    } else {
+                        // Try matching with the use path as suffix
+                        name_to_id
+                            .iter()
+                            .find(|(qn, _)| qn.ends_with(&use_path_string) || qn.ends_with(&final_name_string))
+                            .map(|(_, id)| *id)
+                    };
+
+                    if let Some(target_id) = target_id {
+                        // Link from each function in this file to the imported symbol
+                        for func in &file_functions {
+                            // Only create edge if function actually uses the import
+                            if func.source_code.contains(final_name) {
+                                edges.push(CodeEdge {
+                                    from_id: func.id,
+                                    to_id: target_id,
+                                    kind: EdgeKind::Imports,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(edges)
+    }
+}
+
+/// Check if a function name is a Rust builtin or common macro.
+fn is_rust_builtin(name: &str) -> bool {
+    matches!(
+        name,
+        "println"
+            | "print"
+            | "eprintln"
+            | "eprint"
+            | "format"
+            | "write"
+            | "writeln"
+            | "panic"
+            | "assert"
+            | "assert_eq"
+            | "assert_ne"
+            | "debug_assert"
+            | "debug_assert_eq"
+            | "debug_assert_ne"
+            | "todo"
+            | "unimplemented"
+            | "unreachable"
+            | "vec"
+            | "format_args"
+            | "env"
+            | "option_env"
+            | "concat"
+            | "stringify"
+            | "include"
+            | "include_str"
+            | "include_bytes"
+            | "cfg"
+            | "line"
+            | "column"
+            | "file"
+            | "module_path"
+            | "Ok"
+            | "Err"
+            | "Some"
+            | "None"
+            | "Box"
+            | "Rc"
+            | "Arc"
+            | "Cell"
+            | "RefCell"
+            | "Mutex"
+            | "RwLock"
+            | "clone"
+            | "default"
+            | "new"
+            | "unwrap"
+            | "unwrap_or"
+            | "unwrap_or_else"
+            | "expect"
+            | "map"
+            | "map_err"
+            | "and_then"
+            | "or_else"
+            | "ok"
+            | "err"
+            | "is_some"
+            | "is_none"
+            | "is_ok"
+            | "is_err"
+            | "as_ref"
+            | "as_mut"
+            | "into"
+            | "from"
+            | "try_from"
+            | "try_into"
+            | "to_string"
+            | "to_owned"
+            | "collect"
+            | "iter"
+            | "into_iter"
+            | "push"
+            | "pop"
+            | "insert"
+            | "remove"
+            | "get"
+            | "get_mut"
+            | "contains"
+            | "len"
+            | "is_empty"
+            | "lock"
+            | "spawn"
+            | "join"
+            | "await"
+    )
 }
 
 impl Parser for RustParser {
@@ -382,13 +716,42 @@ impl Parser for RustParser {
 
     fn extract_edges(
         &self,
-        _nodes: &[CodeNode],
-        _file_contents: &[(PathBuf, String)],
-    ) -> Result<Vec<code_grapher_core::CodeEdge>> {
-        // For now, we don't extract call/import edges in Rust
-        // This would require more sophisticated analysis
-        // The basic containment edges are built during parsing
-        Ok(Vec::new())
+        nodes: &[CodeNode],
+        file_contents: &[(PathBuf, String)],
+    ) -> Result<Vec<CodeEdge>> {
+        let mut edges = Vec::new();
+
+        // Build lookup maps for symbol resolution
+        let name_to_id: HashMap<String, NodeId> = nodes
+            .iter()
+            .map(|n| (n.qualified_name.clone(), n.id))
+            .collect();
+
+        // Build map by simple name for fallback resolution
+        let simple_name_to_nodes: HashMap<&str, Vec<&CodeNode>> = {
+            let mut map: HashMap<&str, Vec<&CodeNode>> = HashMap::new();
+            for node in nodes {
+                map.entry(node.name.as_str()).or_default().push(node);
+            }
+            map
+        };
+
+        // Extract call edges from function bodies
+        let call_edges = self.extract_call_edges(nodes, file_contents, &name_to_id, &simple_name_to_nodes)?;
+        edges.extend(call_edges);
+
+        // Extract use/import edges
+        let use_edges = self.extract_use_edges(nodes, file_contents, &name_to_id, &simple_name_to_nodes)?;
+        edges.extend(use_edges);
+
+        // Deduplicate edges
+        edges.sort_by(|a, b| {
+            (&a.from_id, &a.to_id, format!("{:?}", a.kind))
+                .cmp(&(&b.from_id, &b.to_id, format!("{:?}", b.kind)))
+        });
+        edges.dedup_by(|a, b| a.from_id == b.from_id && a.to_id == b.to_id && a.kind == b.kind);
+
+        Ok(edges)
     }
 
     fn supports(&self, extension: &str) -> bool {
@@ -447,6 +810,110 @@ trait Animal {
 
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].name, "Animal");
+    }
+
+    #[test]
+    fn test_extract_call_edges() {
+        let parser = RustParser::new().unwrap();
+        let source = r#"
+fn helper() {
+    // helper function
+}
+
+fn main() {
+    helper();
+    helper();
+}
+"#;
+
+        let path = PathBuf::from("test.rs");
+        let nodes = parser.parse_file(&path, source).unwrap();
+        let edges = parser
+            .extract_edges(&nodes, &[(path, source.to_string())])
+            .unwrap();
+
+        // Should find main -> helper call edge
+        let call_edges: Vec<_> = edges
+            .iter()
+            .filter(|e| e.kind == EdgeKind::Calls)
+            .collect();
+
+        assert!(
+            !call_edges.is_empty(),
+            "Should find at least one call edge"
+        );
+
+        // Find the main and helper nodes
+        let main_node = nodes.iter().find(|n| n.name == "main").unwrap();
+        let helper_node = nodes.iter().find(|n| n.name == "helper").unwrap();
+
+        // Verify there's a call edge from main to helper
+        let has_main_to_helper = call_edges
+            .iter()
+            .any(|e| e.from_id == main_node.id && e.to_id == helper_node.id);
+
+        assert!(has_main_to_helper, "Should find main -> helper call edge");
+    }
+
+    #[test]
+    fn test_no_self_referential_edges() {
+        let parser = RustParser::new().unwrap();
+        let source = r#"
+fn recursive() {
+    recursive();
+}
+"#;
+
+        let path = PathBuf::from("test.rs");
+        let nodes = parser.parse_file(&path, source).unwrap();
+        let edges = parser
+            .extract_edges(&nodes, &[(path, source.to_string())])
+            .unwrap();
+
+        // Should NOT find self-referential call edge
+        let recursive_node = nodes.iter().find(|n| n.name == "recursive").unwrap();
+        let self_call_edges: Vec<_> = edges
+            .iter()
+            .filter(|e| e.from_id == recursive_node.id && e.to_id == recursive_node.id)
+            .collect();
+
+        assert!(
+            self_call_edges.is_empty(),
+            "Should not create self-referential edges"
+        );
+    }
+
+    #[test]
+    fn test_multiple_function_calls() {
+        let parser = RustParser::new().unwrap();
+        let source = r#"
+fn foo() {}
+
+fn bar() {}
+
+fn caller() {
+    foo();
+    bar();
+}
+"#;
+
+        let path = PathBuf::from("test.rs");
+        let nodes = parser.parse_file(&path, source).unwrap();
+        let edges = parser
+            .extract_edges(&nodes, &[(path, source.to_string())])
+            .unwrap();
+
+        let call_edges: Vec<_> = edges
+            .iter()
+            .filter(|e| e.kind == EdgeKind::Calls)
+            .collect();
+
+        // Should find 2 call edges: caller -> foo and caller -> bar
+        assert!(
+            call_edges.len() >= 2,
+            "Should find at least 2 call edges, found {}",
+            call_edges.len()
+        );
     }
 }
 

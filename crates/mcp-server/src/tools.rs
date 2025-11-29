@@ -1,14 +1,16 @@
 use code_grapher_core::{
     DependencyInfo, Direction, Embedder, NodeKind, ProjectRegistry, Result, UsageType,
 };
-use code_grapher_retriever::GraphEnhancedRetriever;
+use code_grapher_retriever::{GraphEnhancedRetriever, HybridSearch};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tokio::sync::RwLock;
+use tracing::debug;
 use uuid::Uuid;
 
 use crate::call_graph::{CallDirection, CallGraphVisualizer, GraphStyle};
+use crate::dead_code::DeadCodeDetector;
 use crate::project_manager::ProjectManager;
 use crate::protocol::{ToolDefinition, ToolResult};
 use crate::search_formatter::{SearchFormatter, SearchParams};
@@ -91,6 +93,7 @@ impl ToolRegistry {
             self.list_symbols_tool(),
             self.get_dependencies_tool(),
             self.get_context7_card_tool(),
+            self.find_dead_code_tool(),
         ]
     }
 
@@ -568,6 +571,62 @@ Example usage:
         }
     }
 
+    fn find_dead_code_tool(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: "find_dead_code".to_string(),
+            description: r#"Find potentially unused functions and methods (dead code) in the project.
+
+Uses call graph analysis to identify code with no incoming calls.
+
+Filters:
+- kind: "function", "method", or "all" (default: "all")
+- confidence: "high", "medium", or "low" (default: "high")
+  - high: definitely unused (private, no callers)
+  - medium: probably unused (some indicators)
+  - low: possibly unused (minimal evidence)
+- include_tests: include test files (default: false)
+
+Automatically excludes:
+- Entry points (main, __main__, run, etc.)
+- Framework hooks (__init__, on_*, handle_*, etc.)
+- Decorated methods (property, staticmethod, etc.)
+
+Example:
+- find_dead_code() - find high-confidence dead code
+- find_dead_code(confidence="medium", limit=20)"#
+                .to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": ["function", "method", "all"],
+                        "default": "all",
+                        "description": "Filter by symbol kind"
+                    },
+                    "confidence": {
+                        "type": "string",
+                        "enum": ["high", "medium", "low"],
+                        "default": "high",
+                        "description": "Minimum confidence threshold"
+                    },
+                    "include_tests": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Include test files in analysis"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "default": 50,
+                        "minimum": 1,
+                        "maximum": 200,
+                        "description": "Maximum results to return"
+                    }
+                }
+            }),
+        }
+    }
+
     pub async fn execute_tool(&self, name: &str, params: Value) -> Result<ToolResult> {
         match name {
             "get_status" => self.get_status(params).await,
@@ -586,6 +645,7 @@ Example usage:
             "list_symbols" => self.list_symbols(params).await,
             "get_dependencies" => self.get_dependencies(params).await,
             "get_context7_card" => self.get_context7_card(params).await,
+            "find_dead_code" => self.find_dead_code(params).await,
             _ => Ok(ToolResult::error(format!("Unknown tool: {}", name))),
         }
     }
@@ -746,15 +806,41 @@ Example usage:
         let vector_store = loaded_project.vector_store.read().await;
         let graph_store = loaded_project.graph_store.read().await;
 
-        let retriever = GraphEnhancedRetriever::new(
-            self.embedder.as_ref(),
-            &*vector_store,
-            &*graph_store,
-        );
-
         // Get more results than requested for filtering
         let fetch_k = search_params.k * 2;
-        let results = retriever.retrieve(&search_params.query, fetch_k).await?;
+
+        // Use hybrid search if text store is available, otherwise fall back to vector-only
+        let results = if let Some(ref text_store_arc) = loaded_project.text_store {
+            let text_store = text_store_arc.read().await;
+            debug!("Using hybrid search (vector + BM25) with RRF fusion");
+
+            let hybrid = HybridSearch::new(
+                self.embedder.as_ref(),
+                &*vector_store,
+                &*text_store,
+            );
+
+            // Get hybrid search results
+            let search_results = hybrid.search(&search_params.query, fetch_k).await?;
+
+            // Convert SearchResult to RetrievalResult format
+            search_results
+                .into_iter()
+                .map(|sr| code_grapher_core::RetrievalResult {
+                    node: sr.node,
+                    score: sr.score,
+                    is_direct_match: true,
+                })
+                .collect()
+        } else {
+            debug!("Using vector-only search (text store not available)");
+            let retriever = GraphEnhancedRetriever::new(
+                self.embedder.as_ref(),
+                &*vector_store,
+                &*graph_store,
+            );
+            retriever.retrieve(&search_params.query, fetch_k).await?
+        };
 
         // Format results with the new formatter (handles filtering, budget, etc.)
         let response = SearchFormatter::format_results(&results, &search_params);
@@ -1488,7 +1574,98 @@ Example usage:
         output.push_str("\nContext7 Metadata:\n");
         output.push_str("- Status: Placeholder\n");
         output.push_str("- Capabilities: [documentation, examples]\n");
-        
+
+        Ok(ToolResult::success(output))
+    }
+
+    async fn find_dead_code(&self, params: Value) -> Result<ToolResult> {
+        let kind = params["kind"].as_str().unwrap_or("all");
+        let confidence = params["confidence"].as_str().unwrap_or("high");
+        let include_tests = params["include_tests"].as_bool().unwrap_or(false);
+        let limit = params["limit"].as_u64().unwrap_or(50) as usize;
+
+        // Get current project
+        let loaded_project = match self.require_project().await {
+            Ok(p) => p,
+            Err(tool_result) => return Ok(tool_result),
+        };
+
+        let graph_store = loaded_project.graph_store.read().await;
+
+        // Run dead code detection
+        let result = DeadCodeDetector::find_dead_code(
+            &*graph_store,
+            kind,
+            confidence,
+            include_tests,
+            limit,
+        );
+
+        // Format output
+        let mut output = format!(
+            "🔍 Dead Code Analysis for {}\n\n",
+            loaded_project.info.name
+        );
+        output.push_str(&format!(
+            "Analyzed: {} functions/methods\n",
+            result.total_analyzed
+        ));
+        output.push_str(&format!(
+            "Found: {} potentially unused\n\n",
+            result.results.len()
+        ));
+        output.push_str(&format!(
+            "Statistics:\n\
+             - High confidence: {}\n\
+             - Medium confidence: {}\n\
+             - Low confidence: {}\n\
+             - Excluded (entry points): {}\n\
+             - Excluded (tests): {}\n\
+             - Excluded (hooks): {}\n\n",
+            result.stats.high_confidence,
+            result.stats.medium_confidence,
+            result.stats.low_confidence,
+            result.stats.excluded_entry_points,
+            result.stats.excluded_tests,
+            result.stats.excluded_hooks,
+        ));
+
+        if result.results.is_empty() {
+            output.push_str("No dead code found with the specified criteria.\n");
+            output.push_str("\nTry:\n");
+            output.push_str("- find_dead_code(confidence=\"medium\") for more results\n");
+            output.push_str("- find_dead_code(include_tests=true) to include test files\n");
+        } else {
+            output.push_str("Results:\n");
+            output.push_str("─".repeat(60).as_str());
+            output.push('\n');
+
+            for r in &result.results {
+                output.push_str(&format!(
+                    "\n[{}] {}\n",
+                    r.confidence.to_uppercase(),
+                    r.qualified_name
+                ));
+                output.push_str(&format!("  ID: {}\n", r.node_id));
+                output.push_str(&format!("  File: {}:{}\n", r.file, r.line));
+                output.push_str(&format!("  Kind: {}\n", r.kind));
+
+                if !r.reasons.is_empty() {
+                    output.push_str("  Reasons:\n");
+                    for reason in &r.reasons {
+                        output.push_str(&format!("    - {}\n", reason));
+                    }
+                }
+
+                if !r.caveats.is_empty() {
+                    output.push_str("  Caveats:\n");
+                    for caveat in &r.caveats {
+                        output.push_str(&format!("    ⚠ {}\n", caveat));
+                    }
+                }
+            }
+        }
+
         Ok(ToolResult::success(output))
     }
 }

@@ -108,7 +108,13 @@ impl GraphStore for PetGraphStore {
                     if let Some(node) = self.graph.node_weight(neighbor_idx) {
                         // Filter by edge kind if specified
                         if let Some(ref kind) = edge_kind {
-                            let edges = self.graph.edges_connecting(index, neighbor_idx);
+                            // For incoming edges, check edges from neighbor to us
+                            // For outgoing edges, check edges from us to neighbor
+                            let (source, target) = match dir {
+                                PetDirection::Incoming => (neighbor_idx, index),
+                                PetDirection::Outgoing => (index, neighbor_idx),
+                            };
+                            let edges = self.graph.edges_connecting(source, target);
                             if edges.clone().any(|e| e.weight() == kind) {
                                 neighbors.push(node.id);
                             }
