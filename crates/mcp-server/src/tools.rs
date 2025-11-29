@@ -1,8 +1,9 @@
-use code_grapher_core::{Embedder, NodeKind, Result, Direction, ProjectRegistry};
+use code_grapher_core::{Embedder, NodeKind, Result, Direction, ProjectRegistry, DependencyInfo, UsageType};
 use code_grapher_retriever::{GraphEnhancedRetriever, ResultRanker};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tokio::sync::RwLock;
+use regex::Regex;
 
 use crate::protocol::{ToolDefinition, ToolResult};
 use crate::project_manager::ProjectManager;
@@ -39,6 +40,8 @@ impl ToolRegistry {
             self.get_related_tool(),
             self.get_file_structure_tool(),
             self.list_symbols_tool(),
+            self.get_dependencies_tool(),
+            self.get_context7_card_tool(),
         ]
     }
 
@@ -226,6 +229,49 @@ impl ToolRegistry {
         }
     }
 
+    fn get_dependencies_tool(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: "get_dependencies".to_string(),
+            description: "Analyze the dependencies of a specific symbol".to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "symbol": {
+                        "type": "string",
+                        "description": "Symbol name to analyze"
+                    },
+                    "include_transitive": {
+                        "type": "boolean",
+                        "description": "Include transitive dependencies (not implemented yet)",
+                        "default": false
+                    }
+                },
+                "required": ["symbol"]
+            }),
+        }
+    }
+
+    fn get_context7_card_tool(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: "get_context7_card".to_string(),
+            description: "Get the Context7 information card for a library or ID".to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "context7_id": {
+                        "type": "string",
+                        "description": "Context7 ID (e.g., /pypi/requests) or library name"
+                    },
+                    "language": {
+                        "type": "string",
+                        "description": "Language (if context7_id is just a library name)"
+                    }
+                },
+                "required": ["context7_id"]
+            }),
+        }
+    }
+
     pub async fn execute_tool(&self, name: &str, params: Value) -> Result<ToolResult> {
         match name {
             "list_projects" => self.list_projects(params).await,
@@ -237,6 +283,8 @@ impl ToolRegistry {
             "get_related" => self.get_related(params).await,
             "get_file_structure" => self.get_file_structure(params).await,
             "list_symbols" => self.list_symbols(params).await,
+            "get_dependencies" => self.get_dependencies(params).await,
+            "get_context7_card" => self.get_context7_card(params).await,
             _ => Ok(ToolResult::error(format!("Unknown tool: {}", name))),
         }
     }
@@ -698,6 +746,189 @@ impl ToolRegistry {
 
         Ok(ToolResult::success(output))
     }
+
+    async fn get_dependencies(&self, params: Value) -> Result<ToolResult> {
+        let symbol = params["symbol"]
+            .as_str()
+            .ok_or_else(|| {
+                code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
+            })?;
+
+        // Get current project from ProjectManager
+        let loaded_project = self.project_manager.get_current_loaded().await
+            .map_err(|_| code_grapher_core::CodeGrapherError::NoProjectSelected)?;
+
+        let graph_store = loaded_project.graph_store.read().await;
+
+        // Find the node
+        let all_nodes = graph_store.all_nodes();
+        let node = all_nodes
+            .iter()
+            .find(|n| n.name == symbol || n.qualified_name == symbol)
+            .ok_or_else(|| {
+                code_grapher_core::CodeGrapherError::SymbolNotFound {
+                    symbol: symbol.to_string(),
+                }
+            })?;
+
+        // Try to read file content for analysis
+        let file_content = if node.file_path.exists() {
+             std::fs::read_to_string(&node.file_path).unwrap_or_default()
+        } else {
+             String::new()
+        };
+
+        let dependencies = analyze_dependencies(node, &file_content);
+
+        let mut output = format!("📦 Dependencies for {} in project: {}\n", node.qualified_name, loaded_project.info.name);
+        
+        if dependencies.is_empty() {
+            output.push_str("\nNo external dependencies detected.\n");
+        } else {
+            output.push_str(&format!("\nFound {} dependencies:\n\n", dependencies.len()));
+            
+            for dep in dependencies {
+                output.push_str(&format!("- **{}**", dep.library));
+                if let Some(v) = &dep.version {
+                    output.push_str(&format!(" (v{})", v));
+                }
+                output.push_str("\n");
+                
+                output.push_str(&format!("  Imports: {}\n", dep.imports.join(", ")));
+                
+                let usages: Vec<String> = dep.usage_types.iter().map(|u| format!("{:?}", u)).collect();
+                output.push_str(&format!("  Usage: {}\n", usages.join(", ")));
+                
+                if let Some(url) = &dep.doc_url {
+                    output.push_str(&format!("  Docs: {}\n", url));
+                }
+                
+                if let Some(cid) = &dep.context7_id {
+                    output.push_str(&format!("  Context7 ID: {}\n", cid));
+                }
+                output.push_str("\n");
+            }
+        }
+
+        Ok(ToolResult::success(output))
+    }
+
+    async fn get_context7_card(&self, params: Value) -> Result<ToolResult> {
+        let id_or_lib = params["context7_id"]
+            .as_str()
+            .ok_or_else(|| {
+                code_grapher_core::CodeGrapherError::McpError("Missing context7_id parameter".to_string())
+            })?;
+
+        let language = params["language"].as_str();
+
+        // Parse or infer ID
+        let (library, lang, id) = if id_or_lib.starts_with('/') {
+             // Assume format /lang_manager/lib
+             let parts: Vec<&str> = id_or_lib.split('/').collect();
+             if parts.len() >= 3 {
+                 let l = match parts[1] {
+                     "pypi" => "python",
+                     "crates" => "rust",
+                     "npm" => "javascript",
+                     _ => "unknown"
+                 };
+                 (parts[2], l, id_or_lib.to_string())
+             } else {
+                 (id_or_lib, "unknown", id_or_lib.to_string())
+             }
+        } else {
+             let l = language.unwrap_or("unknown");
+             let id = DependencyInfo::infer_context7_id(id_or_lib, l).unwrap_or_else(|| format!("/unknown/{}", id_or_lib));
+             (id_or_lib, l, id)
+        };
+
+        let doc_url = DependencyInfo::infer_doc_url(library, lang);
+
+        let mut output = format!("🏷️ Context7 Card: {}\n\n", id);
+        output.push_str(&format!("Library: {}\n", library));
+        output.push_str(&format!("Language: {}\n", lang));
+        
+        if let Some(url) = doc_url {
+            output.push_str(&format!("Documentation: {}\n", url));
+        }
+
+        // In a real implementation, this would fetch data from Context7 API
+        // For now, we return a placeholder structure
+        output.push_str("\nContext7 Metadata:\n");
+        output.push_str("- Status: Placeholder\n");
+        output.push_str("- Capabilities: [documentation, examples]\n");
+        
+        Ok(ToolResult::success(output))
+    }
+}
+
+fn analyze_dependencies(node: &code_grapher_core::CodeNode, file_content: &str) -> Vec<DependencyInfo> {
+    let lang = detect_language_from_path(&node.file_path);
+    let mut deps = Vec::new();
+    let mut added_libs = std::collections::HashSet::new();
+
+    if lang == "python" {
+        // Regex for "import x" or "from x import y"
+        // Captures: 1=from_lib, 2=import_lib
+        let import_re = Regex::new(r"(?m)^(?:from\s+([a-zA-Z0-9_]+)(?:\.[a-zA-Z0-9_]+)*\s+import\s+.*|import\s+([a-zA-Z0-9_]+))").unwrap();
+        
+        for cap in import_re.captures_iter(file_content) {
+            let lib = if let Some(m) = cap.get(1) {
+                m.as_str()
+            } else if let Some(m) = cap.get(2) {
+                m.as_str()
+            } else {
+                continue;
+            };
+            
+            // Filter standard library (heuristic - not exhaustive)
+            if matches!(lib, "os" | "sys" | "typing" | "collections" | "datetime" | "json" | "math" | "re" | "time" | "abc" | "functools" | "itertools" | "logging" | "pathlib") {
+                continue;
+            }
+
+            // If the node source code contains the library name (heuristic for usage)
+            // Or if it's a common alias usage (e.g. pd, np) - harder to detect without parsing aliases
+            // We just check if lib name is in source
+            if !added_libs.contains(lib) && node.source_code.contains(lib) {
+                 deps.push(DependencyInfo {
+                    library: lib.to_string(),
+                    version: None,
+                    imports: vec![lib.to_string()], 
+                    usage_types: vec![UsageType::DirectCall], // Assuming direct call/usage
+                    doc_url: DependencyInfo::infer_doc_url(lib, "python"),
+                    package_url: None,
+                    context7_id: DependencyInfo::infer_context7_id(lib, "python"),
+                 });
+                 added_libs.insert(lib.to_string());
+            }
+        }
+    } else if lang == "rust" {
+        // Regex for "use x::y"
+        let use_re = Regex::new(r"(?m)^use\s+([a-zA-Z0-9_]+)(?:::[a-zA-Z0-9_]+)*").unwrap();
+        
+        for cap in use_re.captures_iter(file_content) {
+            if let Some(lib) = cap.get(1) {
+                 let lib_str = lib.as_str();
+                 if matches!(lib_str, "std" | "crate" | "super" | "self") { continue; }
+                 
+                 if !added_libs.contains(lib_str) && node.source_code.contains(lib_str) {
+                     deps.push(DependencyInfo {
+                        library: lib_str.to_string(),
+                        version: None,
+                        imports: vec![lib_str.to_string()],
+                        usage_types: vec![UsageType::DirectCall],
+                        doc_url: DependencyInfo::infer_doc_url(lib_str, "rust"),
+                        package_url: None,
+                        context7_id: DependencyInfo::infer_context7_id(lib_str, "rust"),
+                     });
+                     added_libs.insert(lib_str.to_string());
+                 }
+            }
+        }
+    }
+
+    deps
 }
 
 /// Helper function to detect language from file extension

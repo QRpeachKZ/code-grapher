@@ -7,6 +7,10 @@ use std::sync::Mutex;
 use tree_sitter::{Node, Parser as TSParser};
 use uuid::Uuid;
 
+mod chunking;
+use chunking::RustChunker;
+use crate::chunker::Chunker;
+
 pub struct RustParser {
     parser: Mutex<TSParser>,
 }
@@ -181,6 +185,9 @@ impl RustParser {
             }),
         };
 
+        let chunker = RustChunker::new(2000);
+        let chunks = chunker.chunk_node(node, source, id, 2000)?;
+
         Ok(CodeNode {
             id,
             kind,
@@ -198,7 +205,7 @@ impl RustParser {
             parsed_docstring: None,  // Rust doc comments parsing not implemented yet
             file_hash: file_hash.to_string(),
             comments: None,
-            chunks: Vec::new(),
+            chunks,
         })
     }
 
@@ -442,3 +449,6 @@ trait Animal {
         assert_eq!(nodes[0].name, "Animal");
     }
 }
+
+#[cfg(test)]
+mod chunking_tests;

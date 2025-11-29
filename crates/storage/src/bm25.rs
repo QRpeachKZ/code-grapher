@@ -270,6 +270,7 @@ impl TextStore for TantivyTextStore {
                             parsed_docstring: None,
                             file_hash: String::new(),
                             comments: None,
+                            chunks: Vec::new(),
                         };
 
                         results.push(SearchResult {
@@ -338,6 +339,7 @@ mod tests {
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
             comments: None,
+            chunks: Vec::new(),
         }
     }
 

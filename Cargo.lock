@@ -1397,6 +1397,7 @@ dependencies = [
  "code-grapher-embedder",
  "code-grapher-retriever",
  "code-grapher-storage",
+ "regex",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
