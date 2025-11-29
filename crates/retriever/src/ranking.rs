@@ -41,6 +41,9 @@ impl ResultRanker {
                 NodeKind::Documentation { .. } => {
                     boost *= 1.0;  // Documentation at baseline
                 }
+                NodeKind::Project(_) => {
+                    boost *= 0.8;  // Project nodes slightly lower than modules
+                }
             }
 
             // Boost direct matches

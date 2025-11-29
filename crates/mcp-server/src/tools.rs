@@ -8,9 +8,11 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
+use crate::call_graph::{CallDirection, CallGraphVisualizer, GraphStyle};
 use crate::project_manager::ProjectManager;
 use crate::protocol::{ToolDefinition, ToolResult};
 use crate::search_formatter::{SearchFormatter, SearchParams};
+use crate::similarity::{SimilarityDetector, SimilarityThreshold};
 
 pub struct ToolRegistry {
     embedder: Arc<dyn Embedder>,
@@ -33,8 +35,47 @@ impl ToolRegistry {
         }
     }
 
+    /// Get the current loaded project or return a helpful ToolResult error.
+    ///
+    /// Instead of returning a cryptic error, this provides guidance on:
+    /// - How to index a project
+    /// - How to select from available projects
+    async fn require_project(&self) -> std::result::Result<crate::project_manager::LoadedProject, ToolResult> {
+        match self.project_manager.get_current_loaded().await {
+            Ok(project) => Ok(project),
+            Err(_) => {
+                // Build a helpful error message
+                let registry = self.project_registry.read().await;
+                let projects = registry.list_all();
+
+                let mut msg = String::from("⚠️ No project selected.\n\n");
+
+                if projects.is_empty() {
+                    msg.push_str("No projects have been indexed yet.\n\n");
+                    msg.push_str("To index the current directory:\n");
+                    msg.push_str("  code-grapher index\n\n");
+                    msg.push_str("Or index a specific path:\n");
+                    msg.push_str("  code-grapher index --project /path/to/project\n");
+                } else {
+                    msg.push_str("Available projects:\n");
+                    for project in projects.iter().take(5) {
+                        msg.push_str(&format!("  • {} ({} nodes)\n", project.name, project.node_count));
+                    }
+                    if projects.len() > 5 {
+                        msg.push_str(&format!("  ... and {} more\n", projects.len() - 5));
+                    }
+                    msg.push_str("\nTo select a project, use:\n");
+                    msg.push_str("  select_project({\"project_name\": \"<name>\"})\n");
+                }
+
+                Err(ToolResult::error(msg))
+            }
+        }
+    }
+
     pub fn list_tools(&self) -> Vec<ToolDefinition> {
         vec![
+            self.get_status_tool(),
             self.list_projects_tool(),
             self.select_project_tool(),
             self.search_code_tool(),
@@ -42,11 +83,35 @@ impl ToolRegistry {
             self.get_callers_tool(),
             self.get_callees_tool(),
             self.get_related_tool(),
+            self.get_call_graph_tool(),
+            self.find_similar_code_tool(),
+            self.analyze_types_tool(),
+            self.analyze_impact_tool(),
             self.get_file_structure_tool(),
             self.list_symbols_tool(),
             self.get_dependencies_tool(),
             self.get_context7_card_tool(),
         ]
+    }
+
+    fn get_status_tool(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: "get_status".to_string(),
+            description: r#"Get current code-grapher status.
+
+Returns:
+- Currently selected project (if any)
+- Number of indexed projects
+- Whether current directory is indexed
+- Quick start hints if needed
+
+Use this first to understand the current state."#
+                .to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {}
+            }),
+        }
     }
 
     fn list_projects_tool(&self) -> ToolDefinition {
@@ -241,6 +306,180 @@ Use this after search_code(detail="minimal") to get full source for specific sym
         }
     }
 
+    fn get_call_graph_tool(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: "get_call_graph".to_string(),
+            description: r#"Visualize the call graph for a function or method.
+
+Shows callers (who calls this) and callees (what this calls) in various formats:
+- tree: ASCII tree visualization (default)
+- indented: Simple indented list
+- mermaid: Mermaid diagram (for rendering in markdown)
+- dot: Graphviz DOT format
+
+Use direction to focus on:
+- outgoing: What this function calls (callees)
+- incoming: What calls this function (callers)
+- both: Show both directions
+
+Example usage:
+- get_call_graph(symbol="process_request", direction="both", depth=2)
+- get_call_graph(symbol="main", style="mermaid")"#
+                .to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "symbol": {
+                        "type": "string",
+                        "description": "Function or method name to visualize"
+                    },
+                    "direction": {
+                        "type": "string",
+                        "enum": ["incoming", "outgoing", "both"],
+                        "description": "Direction of call graph (default: outgoing)",
+                        "default": "outgoing"
+                    },
+                    "depth": {
+                        "type": "integer",
+                        "description": "Maximum depth of traversal (1-5, default: 2)",
+                        "default": 2
+                    },
+                    "style": {
+                        "type": "string",
+                        "enum": ["tree", "indented", "mermaid", "dot"],
+                        "description": "Output format (default: tree)",
+                        "default": "tree"
+                    },
+                    "show_location": {
+                        "type": "boolean",
+                        "description": "Include file:line info",
+                        "default": true
+                    }
+                },
+                "required": ["symbol"]
+            }),
+        }
+    }
+
+    fn find_similar_code_tool(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: "find_similar_code".to_string(),
+            description: r#"Find code similar to a given function, method, or class.
+
+Detects potential duplicates, similar implementations, and related code patterns using semantic similarity.
+
+Similarity levels:
+- near_duplicate (>95%): Almost identical code - strong refactoring candidate
+- high (>85%): Very similar implementation - consider consolidation
+- medium (>70%): Similar structure/pattern - may share interface
+- low (>50%): Conceptually related - useful for understanding
+
+Example usage:
+- find_similar_code(symbol="validate_user", threshold="high")
+- find_similar_code(symbol="process_data", include_source=true)"#
+                .to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "symbol": {
+                        "type": "string",
+                        "description": "Name of function, method, or class to find similar code for"
+                    },
+                    "threshold": {
+                        "type": "string",
+                        "enum": ["near_duplicate", "high", "medium", "low"],
+                        "description": "Similarity threshold (default: high)",
+                        "default": "high"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of results (default: 10, max: 25)",
+                        "default": 10
+                    },
+                    "include_source": {
+                        "type": "boolean",
+                        "description": "Include source code preview",
+                        "default": false
+                    }
+                },
+                "required": ["symbol"]
+            }),
+        }
+    }
+
+    fn analyze_types_tool(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: "analyze_types".to_string(),
+            description: r#"Analyze type flow for a function or method.
+
+Shows:
+- Input parameter types
+- Return type
+- Type transformations within the function
+- Type compatibility information
+
+Useful for understanding:
+- What types a function accepts/returns
+- Type transformations (e.g., User -> Dict)
+- Type compatibility between functions
+
+Example usage:
+- analyze_types(symbol="process_user")
+- analyze_types(symbol="MyClass.validate")"#
+                .to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "symbol": {
+                        "type": "string",
+                        "description": "Name of function or method to analyze"
+                    }
+                },
+                "required": ["symbol"]
+            }),
+        }
+    }
+
+    fn analyze_impact_tool(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: "analyze_impact".to_string(),
+            description: r#"Analyze the potential impact of changing a function, method, or class.
+
+Shows:
+- Risk level assessment (Low/Medium/High/Critical)
+- Direct callers that would be affected
+- Transitive impacts (callers of callers)
+- Number of files affected
+- Recommendations for safe refactoring
+
+Risk levels:
+- 🟢 Low: Few dependents, safe to change
+- 🟡 Medium: Some dependents, review recommended
+- 🟠 High: Many dependents or public API
+- 🔴 Critical: Base class with inheritors, breaking change
+
+Example usage:
+- analyze_impact(symbol="process_user")
+- analyze_impact(symbol="BaseModel", depth=3)"#
+                .to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "symbol": {
+                        "type": "string",
+                        "description": "Name of function, method, or class to analyze"
+                    },
+                    "depth": {
+                        "type": "integer",
+                        "description": "Maximum depth for transitive impact analysis (1-5, default: 2)",
+                        "default": 2
+                    }
+                },
+                "required": ["symbol"]
+            }),
+        }
+    }
+
     fn get_file_structure_tool(&self) -> ToolDefinition {
         ToolDefinition {
             name: "get_file_structure".to_string(),
@@ -331,6 +570,7 @@ Use this after search_code(detail="minimal") to get full source for specific sym
 
     pub async fn execute_tool(&self, name: &str, params: Value) -> Result<ToolResult> {
         match name {
+            "get_status" => self.get_status(params).await,
             "list_projects" => self.list_projects(params).await,
             "select_project" => self.select_project(params).await,
             "search_code" => self.search_code(params).await,
@@ -338,12 +578,77 @@ Use this after search_code(detail="minimal") to get full source for specific sym
             "get_callers" => self.get_callers(params).await,
             "get_callees" => self.get_callees(params).await,
             "get_related" => self.get_related(params).await,
+            "get_call_graph" => self.get_call_graph(params).await,
+            "find_similar_code" => self.find_similar_code(params).await,
+            "analyze_types" => self.analyze_types(params).await,
+            "analyze_impact" => self.analyze_impact(params).await,
             "get_file_structure" => self.get_file_structure(params).await,
             "list_symbols" => self.list_symbols(params).await,
             "get_dependencies" => self.get_dependencies(params).await,
             "get_context7_card" => self.get_context7_card(params).await,
             _ => Ok(ToolResult::error(format!("Unknown tool: {}", name))),
         }
+    }
+
+    async fn get_status(&self, _params: Value) -> Result<ToolResult> {
+        let registry = self.project_registry.read().await;
+        let projects = registry.list_all();
+        let project_count = projects.len();
+
+        // Check current working directory
+        let cwd = std::env::current_dir().ok();
+        let cwd_project = cwd.as_ref().and_then(|dir| {
+            projects.iter().find(|p| p.root_path == *dir)
+        });
+
+        // Check if we have a selected project
+        let current_project = self.project_manager.get_current_loaded().await.ok();
+
+        let mut output = String::from("📊 Code Grapher Status\n");
+        output.push_str("═════════════════════\n\n");
+
+        // Current selection
+        if let Some(ref loaded) = current_project {
+            output.push_str(&format!("✓ Active project: {}\n", loaded.info.name));
+            output.push_str(&format!("  Path: {}\n", loaded.info.root_path.display()));
+            output.push_str(&format!("  Nodes: {} | Edges: {}\n\n", loaded.info.node_count, loaded.info.edge_count));
+        } else {
+            output.push_str("✗ No project selected\n\n");
+        }
+
+        // Current directory status
+        if let Some(ref dir) = cwd {
+            if cwd_project.is_some() {
+                output.push_str(&format!("📁 Current directory is indexed: {}\n", dir.display()));
+            } else {
+                output.push_str(&format!("📁 Current directory not indexed: {}\n", dir.display()));
+                output.push_str("   Run: code-grapher index\n");
+            }
+        }
+        output.push('\n');
+
+        // Project summary
+        output.push_str(&format!("📚 {} project(s) indexed\n", project_count));
+
+        if project_count == 0 {
+            output.push_str("\n💡 Quick start:\n");
+            output.push_str("   1. Index a project: code-grapher index --project /path/to/project\n");
+            output.push_str("   2. Select it: select_project({\"project_name\": \"name\"})\n");
+            output.push_str("   3. Search: search_code({\"query\": \"your search\"})\n");
+        } else if current_project.is_none() {
+            output.push_str("\n💡 Select a project to begin:\n");
+            for p in projects.iter().take(3) {
+                output.push_str(&format!("   select_project({{\"project_name\": \"{}\"}})\n", p.name));
+            }
+            if project_count > 3 {
+                output.push_str(&format!("   ... and {} more (use list_projects)\n", project_count - 3));
+            }
+        } else {
+            output.push_str("\n💡 Ready to search:\n");
+            output.push_str("   search_code({\"query\": \"your search\", \"detail\": \"minimal\"})\n");
+        }
+
+        Ok(ToolResult::success(output))
     }
 
     async fn list_projects(&self, _params: Value) -> Result<ToolResult> {
@@ -432,12 +737,11 @@ Use this after search_code(detail="minimal") to get full source for specific sym
             ));
         }
 
-        // Get current project from ProjectManager
-        let loaded_project = self
-            .project_manager
-            .get_current_loaded()
-            .await
-            .map_err(|_| code_grapher_core::CodeGrapherError::NoProjectSelected)?;
+        // Get current project from ProjectManager (with graceful error)
+        let loaded_project = match self.require_project().await {
+            Ok(p) => p,
+            Err(tool_result) => return Ok(tool_result),
+        };
 
         let vector_store = loaded_project.vector_store.read().await;
         let graph_store = loaded_project.graph_store.read().await;
@@ -469,12 +773,11 @@ Use this after search_code(detail="minimal") to get full source for specific sym
         let context_lines = params["context_lines"].as_u64().unwrap_or(0) as usize;
         let context_lines = context_lines.min(50); // Cap at 50 lines
 
-        // Get current project from ProjectManager
-        let loaded_project = self
-            .project_manager
-            .get_current_loaded()
-            .await
-            .map_err(|_| code_grapher_core::CodeGrapherError::NoProjectSelected)?;
+        // Get current project from ProjectManager (with graceful error)
+        let loaded_project = match self.require_project().await {
+            Ok(p) => p,
+            Err(tool_result) => return Ok(tool_result),
+        };
 
         let graph_store = loaded_project.graph_store.read().await;
         let all_nodes = graph_store.all_nodes();
@@ -574,9 +877,11 @@ Use this after search_code(detail="minimal") to get full source for specific sym
 
         let max_results = params["max_results"].as_u64().unwrap_or(10) as usize;
 
-        // Get current project from ProjectManager
-        let loaded_project = self.project_manager.get_current_loaded().await
-            .map_err(|_| code_grapher_core::CodeGrapherError::NoProjectSelected)?;
+        // Get current project from ProjectManager (with graceful error)
+        let loaded_project = match self.require_project().await {
+            Ok(p) => p,
+            Err(tool_result) => return Ok(tool_result),
+        };
 
         let graph_store = loaded_project.graph_store.read().await;
         let vector_store = loaded_project.vector_store.read().await;
@@ -626,9 +931,11 @@ Use this after search_code(detail="minimal") to get full source for specific sym
 
         let max_results = params["max_results"].as_u64().unwrap_or(10) as usize;
 
-        // Get current project from ProjectManager
-        let loaded_project = self.project_manager.get_current_loaded().await
-            .map_err(|_| code_grapher_core::CodeGrapherError::NoProjectSelected)?;
+        // Get current project from ProjectManager (with graceful error)
+        let loaded_project = match self.require_project().await {
+            Ok(p) => p,
+            Err(tool_result) => return Ok(tool_result),
+        };
 
         let graph_store = loaded_project.graph_store.read().await;
         let vector_store = loaded_project.vector_store.read().await;
@@ -679,9 +986,11 @@ Use this after search_code(detail="minimal") to get full source for specific sym
         let depth = params["depth"].as_u64().unwrap_or(1) as usize;
         let include_source = params["include_source"].as_bool().unwrap_or(false);
 
-        // Get current project from ProjectManager
-        let loaded_project = self.project_manager.get_current_loaded().await
-            .map_err(|_| code_grapher_core::CodeGrapherError::NoProjectSelected)?;
+        // Get current project from ProjectManager (with graceful error)
+        let loaded_project = match self.require_project().await {
+            Ok(p) => p,
+            Err(tool_result) => return Ok(tool_result),
+        };
 
         let graph_store = loaded_project.graph_store.read().await;
 
@@ -740,6 +1049,219 @@ Use this after search_code(detail="minimal") to get full source for specific sym
         Ok(ToolResult::success(output))
     }
 
+    async fn get_call_graph(&self, params: Value) -> Result<ToolResult> {
+        let symbol = params["symbol"]
+            .as_str()
+            .ok_or_else(|| {
+                code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
+            })?;
+
+        let direction_str = params["direction"].as_str().unwrap_or("outgoing");
+        let depth = params["depth"].as_u64().unwrap_or(2) as usize;
+        let style_str = params["style"].as_str().unwrap_or("tree");
+        let show_location = params["show_location"].as_bool().unwrap_or(true);
+
+        // Clamp depth to reasonable limits
+        let depth = depth.clamp(1, 5);
+
+        let direction = CallDirection::from_str(direction_str);
+        let style = GraphStyle::from_str(style_str);
+
+        // Get current project from ProjectManager (with graceful error)
+        let loaded_project = match self.require_project().await {
+            Ok(p) => p,
+            Err(tool_result) => return Ok(tool_result),
+        };
+
+        let graph_store = loaded_project.graph_store.read().await;
+
+        // Find the node
+        let all_nodes = graph_store.all_nodes();
+        let node = all_nodes
+            .iter()
+            .find(|n| n.name == symbol || n.qualified_name == symbol)
+            .ok_or_else(|| {
+                code_grapher_core::CodeGrapherError::SymbolNotFound {
+                    symbol: symbol.to_string(),
+                }
+            })?;
+
+        // Build call graph
+        let call_graph = CallGraphVisualizer::build_call_graph(
+            &*graph_store,
+            node.id,
+            direction,
+            depth,
+        );
+
+        let Some(call_graph) = call_graph else {
+            return Ok(ToolResult::error(format!("Could not build call graph for {}", symbol)));
+        };
+
+        // Get stats
+        let stats = call_graph.stats();
+
+        // Build output
+        let mut output = format!(
+            "📊 Call Graph for {} (project: {})\n",
+            node.qualified_name,
+            loaded_project.info.name
+        );
+        output.push_str(&format!(
+            "Direction: {:?}, Depth: {}, Style: {:?}\n",
+            direction, depth, style
+        ));
+        output.push_str(&format!(
+            "Stats: {} nodes, {} edges, {} callers, {} callees\n\n",
+            stats.total_nodes, stats.total_edges, stats.callers_count, stats.callees_count
+        ));
+
+        // Render the graph
+        output.push_str(&CallGraphVisualizer::render(&call_graph, style, show_location));
+
+        Ok(ToolResult::success(output))
+    }
+
+    async fn find_similar_code(&self, params: Value) -> Result<ToolResult> {
+        let symbol = params["symbol"]
+            .as_str()
+            .ok_or_else(|| {
+                code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
+            })?;
+
+        let threshold_str = params["threshold"].as_str().unwrap_or("high");
+        let limit = params["limit"].as_u64().unwrap_or(10) as usize;
+        let include_source = params["include_source"].as_bool().unwrap_or(false);
+
+        // Clamp limit
+        let limit = limit.clamp(1, 25);
+
+        let threshold = SimilarityThreshold::from_str(threshold_str);
+
+        // Get current project from ProjectManager (with graceful error)
+        let loaded_project = match self.require_project().await {
+            Ok(p) => p,
+            Err(tool_result) => return Ok(tool_result),
+        };
+
+        let vector_store = loaded_project.vector_store.read().await;
+        let graph_store = loaded_project.graph_store.read().await;
+
+        // Find the node
+        let all_nodes = graph_store.all_nodes();
+        let node = all_nodes
+            .iter()
+            .find(|n| n.name == symbol || n.qualified_name == symbol)
+            .ok_or_else(|| {
+                code_grapher_core::CodeGrapherError::SymbolNotFound {
+                    symbol: symbol.to_string(),
+                }
+            })?;
+
+        // Generate embedding for the target node
+        let embedding_text = node.to_embedding_text();
+        let embedding = self.embedder.embed(&embedding_text).await?;
+
+        // Find similar code
+        let detector = SimilarityDetector::new(&*vector_store, threshold);
+        let mut similar = detector.find_similar_to(&embedding, node.id, limit).await;
+
+        // Update node_a in each pair with the actual source node
+        for pair in &mut similar {
+            pair.node_a = node.clone();
+        }
+
+        // Format output
+        let output = SimilarityDetector::<code_grapher_storage::LanceDbVectorStore>::format_similar_to(
+            node,
+            &similar,
+            include_source,
+        );
+
+        Ok(ToolResult::success(output))
+    }
+
+    async fn analyze_types(&self, params: Value) -> Result<ToolResult> {
+        let symbol = params["symbol"]
+            .as_str()
+            .ok_or_else(|| {
+                code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
+            })?;
+
+        // Get current project from ProjectManager (with graceful error)
+        let loaded_project = match self.require_project().await {
+            Ok(p) => p,
+            Err(tool_result) => return Ok(tool_result),
+        };
+
+        let graph_store = loaded_project.graph_store.read().await;
+
+        // Find the node
+        let all_nodes = graph_store.all_nodes();
+        let node = all_nodes
+            .iter()
+            .find(|n| n.name == symbol || n.qualified_name == symbol)
+            .ok_or_else(|| {
+                code_grapher_core::CodeGrapherError::SymbolNotFound {
+                    symbol: symbol.to_string(),
+                }
+            })?;
+
+        // Analyze types
+        let analysis = code_grapher_core::TypeFlowAnalyzer::analyze_node(node);
+
+        // Format output
+        let output = code_grapher_core::TypeFlowAnalyzer::format_analysis(node, &analysis);
+
+        Ok(ToolResult::success(output))
+    }
+
+    async fn analyze_impact(&self, params: Value) -> Result<ToolResult> {
+        let symbol = params["symbol"]
+            .as_str()
+            .ok_or_else(|| {
+                code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
+            })?;
+
+        let depth = params["depth"].as_u64().unwrap_or(2) as usize;
+        let depth = depth.clamp(1, 5);
+
+        // Get current project from ProjectManager (with graceful error)
+        let loaded_project = match self.require_project().await {
+            Ok(p) => p,
+            Err(tool_result) => return Ok(tool_result),
+        };
+
+        let graph_store = loaded_project.graph_store.read().await;
+
+        // Find the node
+        let all_nodes = graph_store.all_nodes();
+        let node = all_nodes
+            .iter()
+            .find(|n| n.name == symbol || n.qualified_name == symbol)
+            .ok_or_else(|| {
+                code_grapher_core::CodeGrapherError::SymbolNotFound {
+                    symbol: symbol.to_string(),
+                }
+            })?;
+
+        // Analyze impact
+        let analysis = code_grapher_core::ImpactAnalyzer::analyze(
+            &*graph_store,
+            node.id,
+            depth,
+        );
+
+        let Some(analysis) = analysis else {
+            return Ok(ToolResult::error(format!("Could not analyze impact for {}", symbol)));
+        };
+
+        // Format output
+        let output = code_grapher_core::ImpactAnalyzer::format_analysis(&analysis);
+
+        Ok(ToolResult::success(output))
+    }
+
     async fn get_file_structure(&self, params: Value) -> Result<ToolResult> {
         let path = params["path"]
             .as_str()
@@ -749,9 +1271,11 @@ Use this after search_code(detail="minimal") to get full source for specific sym
 
         let include_source = params["include_source"].as_bool().unwrap_or(false);
 
-        // Get current project from ProjectManager
-        let loaded_project = self.project_manager.get_current_loaded().await
-            .map_err(|_| code_grapher_core::CodeGrapherError::NoProjectSelected)?;
+        // Get current project from ProjectManager (with graceful error)
+        let loaded_project = match self.require_project().await {
+            Ok(p) => p,
+            Err(tool_result) => return Ok(tool_result),
+        };
 
         let graph_store = loaded_project.graph_store.read().await;
 
@@ -775,6 +1299,7 @@ Use this after search_code(detail="minimal") to get full source for specific sym
                 NodeKind::Class { .. } => "  ",
                 NodeKind::Function { .. } | NodeKind::Method { .. } => "    ",
                 NodeKind::Documentation { .. } => "",
+                NodeKind::Project(_) => "",
             };
 
             output.push_str(&format!(
@@ -801,9 +1326,11 @@ Use this after search_code(detail="minimal") to get full source for specific sym
         let pattern = params["pattern"].as_str();
         let limit = params["limit"].as_u64().unwrap_or(50) as usize;
 
-        // Get current project from ProjectManager
-        let loaded_project = self.project_manager.get_current_loaded().await
-            .map_err(|_| code_grapher_core::CodeGrapherError::NoProjectSelected)?;
+        // Get current project from ProjectManager (with graceful error)
+        let loaded_project = match self.require_project().await {
+            Ok(p) => p,
+            Err(tool_result) => return Ok(tool_result),
+        };
 
         let graph_store = loaded_project.graph_store.read().await;
         let mut nodes = graph_store.all_nodes();
@@ -855,9 +1382,11 @@ Use this after search_code(detail="minimal") to get full source for specific sym
                 code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
             })?;
 
-        // Get current project from ProjectManager
-        let loaded_project = self.project_manager.get_current_loaded().await
-            .map_err(|_| code_grapher_core::CodeGrapherError::NoProjectSelected)?;
+        // Get current project from ProjectManager (with graceful error)
+        let loaded_project = match self.require_project().await {
+            Ok(p) => p,
+            Err(tool_result) => return Ok(tool_result),
+        };
 
         let graph_store = loaded_project.graph_store.read().await;
 

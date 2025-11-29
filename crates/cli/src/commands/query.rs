@@ -324,6 +324,9 @@ impl QueryCommand {
             code_grapher_core::NodeKind::Documentation { doc_type, .. } => {
                 format!("{:?}: {}", doc_type, node.name)
             }
+            code_grapher_core::NodeKind::Project(info) => {
+                format!("project {} ({})", info.name, info.language)
+            }
         }
     }
 

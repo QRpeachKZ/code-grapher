@@ -1,9 +1,11 @@
+pub mod call_graph;
 pub mod detail_level;
 pub mod project_manager;
 pub mod protocol;
 pub mod search_formatter;
 pub mod search_response;
 pub mod serialization;
+pub mod similarity;
 pub mod stdio;
 pub mod tools;
 

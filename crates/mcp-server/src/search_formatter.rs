@@ -237,6 +237,9 @@ impl SearchFormatter {
             NodeKind::Documentation { doc_type, .. } => {
                 format!("{:?}: {}", doc_type, node.name)
             }
+            NodeKind::Project(info) => {
+                format!("project {} ({})", info.name, info.language)
+            }
         }
     }
 
@@ -368,6 +371,7 @@ impl SearchFormatter {
             NodeKind::Function { .. } => "function",
             NodeKind::Method { .. } => "method",
             NodeKind::Documentation { .. } => "documentation",
+            NodeKind::Project(_) => "project",
         }
     }
 }

@@ -96,3 +96,6 @@ serde_yaml = "0.9"
 ignore = "0.4"
 lazy_static = "1.5"
 regex = "1.10"
+
+# Testing
+tempfile = "3.10"

@@ -248,6 +248,7 @@ mod tests {
     use super::*;
     use code_grapher_core::{NodeKind, Span};
     use std::path::PathBuf;
+    use tempfile::TempDir;
     use uuid::Uuid;
 
     fn create_test_node(name: &str) -> CodeNode {
@@ -272,12 +273,14 @@ mod tests {
             parsed_docstring: None,
             file_hash: String::new(),
             comments: None,
+            chunks: Vec::new(),
         }
     }
 
     #[tokio::test]
     async fn test_upsert_and_get() {
-        let store = LanceDbVectorStore::new(Path::new("/tmp"), "test")
+        let temp_dir = TempDir::new().expect("Failed to create temp dir");
+        let store = LanceDbVectorStore::new(temp_dir.path(), "test")
             .await
             .unwrap();
         let node = create_test_node("test_func");
@@ -293,7 +296,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_search() {
-        let store = LanceDbVectorStore::new(Path::new("/tmp"), "test")
+        let temp_dir = TempDir::new().expect("Failed to create temp dir");
+        let store = LanceDbVectorStore::new(temp_dir.path(), "test")
             .await
             .unwrap();
 

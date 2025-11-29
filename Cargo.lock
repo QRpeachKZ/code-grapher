@@ -1354,10 +1354,13 @@ dependencies = [
  "anyhow",
  "async-trait",
  "chrono",
+ "lazy_static",
  "petgraph 0.6.5",
+ "regex",
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "thiserror 1.0.69",
  "tracing",
  "uuid",
@@ -1448,6 +1451,7 @@ dependencies = [
  "tokenizers",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -1464,6 +1468,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tantivy",
+ "tempfile",
  "thiserror 1.0.69",
  "tokio",
  "uuid",

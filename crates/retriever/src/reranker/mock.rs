@@ -166,6 +166,7 @@ mod tests {
                 parsed_docstring: None,
                 file_hash: String::new(),
                 comments: None,
+                chunks: Vec::new(),
             },
             score,
         }

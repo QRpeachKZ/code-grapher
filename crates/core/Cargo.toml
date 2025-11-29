@@ -30,3 +30,10 @@ chrono = { workspace = true }
 
 # Logging
 tracing = { workspace = true }
+
+# Regex (for project reference parsing)
+regex = { workspace = true }
+lazy_static = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
