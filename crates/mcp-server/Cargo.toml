@@ -31,3 +31,8 @@ tracing = { workspace = true }
 # Error handling
 thiserror = { workspace = true }
 anyhow = { workspace = true }
+regex = { workspace = true }
+
+# Pattern matching
+glob = { workspace = true }
+uuid = { workspace = true }

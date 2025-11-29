@@ -1,9 +1,18 @@
+pub mod call_graph;
+pub mod detail_level;
+pub mod project_manager;
 pub mod protocol;
+pub mod search_formatter;
+pub mod search_response;
+pub mod serialization;
+pub mod similarity;
 pub mod stdio;
 pub mod tools;
-pub mod project_manager;
 
+pub use detail_level::DetailLevel;
+pub use project_manager::{LoadedProject, ProjectManager};
 pub use protocol::{JsonRpcRequest, JsonRpcResponse, ToolDefinition, ToolResult};
+pub use search_formatter::{SearchFormatter, SearchParams};
+pub use search_response::{SearchResponse, SearchResultItem};
 pub use stdio::StdioServer;
 pub use tools::ToolRegistry;
-pub use project_manager::{ProjectManager, LoadedProject};

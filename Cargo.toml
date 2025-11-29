@@ -36,7 +36,7 @@ serde_json = "1.0"
 rmp-serde = "1.1"  # MessagePack
 
 # Error handling
-thiserror = "1.0"
+thiserror = { version = "1.0" }
 anyhow = "1.0"
 
 # Logging
@@ -53,17 +53,18 @@ figment = { version = "0.10", features = ["toml", "env"] }
 uuid = { version = "1.6", features = ["v4", "serde"] }
 
 # Parsing
-tree-sitter = "0.20"
-tree-sitter-python = "0.20"
-tree-sitter-rust = "0.20"
+tree-sitter = "0.25"
+tree-sitter-python = "0.23"
+tree-sitter-rust = "0.23"
 
 # Embeddings
 ort = { version = "2.0.0-rc.10", features = ["download-binaries", "coreml"] }  # ONNX Runtime with CoreML
 tokenizers = "0.15"  # HuggingFace tokenizers
 
 # Storage
-lancedb = "0.10"
-arrow = "53.0"
+lancedb = { version = "0.22.3", default-features = false }
+lance = { version = "0.39.0", default-features = false }
+arrow = "56.0"
 petgraph = { version = "0.6", features = ["serde-1"] }
 
 # HTTP (for MCP HTTP transport)
@@ -72,12 +73,12 @@ tower = "0.4"
 tower-http = { version = "0.5", features = ["cors", "trace"] }
 
 # Search
-tantivy = "0.22"
+tantivy = "0.24"
 
 # ML/Reranking (Candle with Metal for Apple Silicon)
-candle-core = { version = "0.8", features = ["metal"] }
-candle-nn = "0.8"
-candle-transformers = "0.8"
+candle-core = { version = "0.9", features = ["metal"] }
+candle-nn = "0.9"
+candle-transformers = "0.9"
 hf-hub = "0.3.2"
 
 # Utilities
@@ -88,3 +89,13 @@ directories = "5.0"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "5.0"
 reqwest = { version = "0.11", default-features = false, features = ["rustls-tls"] }
+
+# Markdown parsing (Phase 2)
+pulldown-cmark = "0.12"
+serde_yaml = "0.9"
+ignore = "0.4"
+lazy_static = "1.5"
+regex = "1.10"
+
+# Testing
+tempfile = "3.10"

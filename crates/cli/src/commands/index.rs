@@ -52,6 +52,12 @@ impl IndexCommand {
 
         // Get project storage directory
         let storage_dir = self.get_storage_dir()?;
+
+        if self.force && storage_dir.exists() {
+            info!("Force mode: cleaning existing index data at {}", storage_dir.display());
+            fs::remove_dir_all(&storage_dir)?;
+        }
+
         fs::create_dir_all(&storage_dir)?;
 
         // Initialize embedder

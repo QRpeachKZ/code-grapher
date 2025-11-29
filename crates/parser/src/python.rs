@@ -1,12 +1,17 @@
 use code_grapher_core::{
-    CodeEdge, CodeNode, EdgeKind, MethodKind, NodeId, NodeKind, Parser, Result, Span,
+    CodeEdge, CodeNode, EdgeKind, MethodKind, NodeId, NodeKind, Parser, ParsedDocstring, Result, Span,
 };
+use crate::docstring::DocstringParser;
+use crate::chunker::Chunker;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tree_sitter::{Node, Parser as TSParser};
 use uuid::Uuid;
+
+pub mod chunking;
+use chunking::PythonChunker;
 
 pub struct PythonParser {
     parser: Mutex<TSParser>,
@@ -16,7 +21,7 @@ impl PythonParser {
     pub fn new() -> Result<Self> {
         let mut parser = TSParser::new();
         parser
-            .set_language(tree_sitter_python::language())
+            .set_language(&tree_sitter_python::LANGUAGE.into())
             .map_err(|e| {
                 code_grapher_core::CodeGrapherError::ParseError {
                     path: "".to_string(),
@@ -27,7 +32,7 @@ impl PythonParser {
         Ok(Self { parser: Mutex::new(parser) })
     }
 
-    fn extract_docstring(&self, node: Node, source: &str) -> Option<String> {
+    fn extract_docstring(&self, node: Node, source: &str) -> (Option<String>, Option<ParsedDocstring>) {
         // Look for expression_statement with string as first child
         let mut cursor = node.walk();
         if cursor.goto_first_child() {
@@ -38,13 +43,16 @@ impl PythonParser {
                     if expr_cursor.goto_first_child() {
                         let first_child = expr_cursor.node();
                         if first_child.kind() == "string" {
-                            let text = first_child
-                                .utf8_text(source.as_bytes())
-                                .ok()?
-                                .trim_matches(|c| c == '"' || c == '\'' || c == '\n')
-                                .trim()
-                                .to_string();
-                            return Some(text);
+                            if let Ok(raw_text) = first_child.utf8_text(source.as_bytes()) {
+                                let text = raw_text
+                                    .trim_matches(|c| c == '"' || c == '\'' || c == '\n')
+                                    .trim()
+                                    .to_string();
+
+                                // Parse the docstring into structured format
+                                let parsed = DocstringParser::parse(&text);
+                                return (Some(text), Some(parsed));
+                            }
                         }
                     }
                 }
@@ -54,7 +62,7 @@ impl PythonParser {
                 }
             }
         }
-        None
+        (None, None)
     }
 
     fn extract_decorators(&self, node: Node, source: &str) -> Vec<String> {
@@ -232,9 +240,12 @@ impl Parser for PythonParser {
         // Track context (current class, etc.)
         let mut context_stack: Vec<String> = Vec::new();
 
+        let chunker = PythonChunker::new(2000); // ~500 tokens
+
         // Recursive function to traverse the tree
         fn traverse(
             parser: &PythonParser,
+            chunker: &PythonChunker,
             node: Node,
             source: &str,
             path: &Path,
@@ -250,6 +261,7 @@ impl Parser for PythonParser {
                         loop {
                             traverse(
                                 parser,
+                                chunker,
                                 cursor.node(),
                                 source,
                                 path,
@@ -286,10 +298,10 @@ impl Parser for PythonParser {
                     if !class_name.is_empty() {
                         let decorators = parser.extract_decorators(node, source);
                         let bases = parser.extract_class_bases(node, source);
-                        let docstring = if let Some(body) = node.child_by_field_name("body") {
+                        let (docstring, parsed_docstring) = if let Some(body) = node.child_by_field_name("body") {
                             parser.extract_docstring(body, source)
                         } else {
-                            None
+                            (None, None)
                         };
 
                         let qualified_name = parser.build_qualified_name(path, &{
@@ -310,8 +322,11 @@ impl Parser for PythonParser {
                             end_line: node.end_position().row + 1,
                         };
 
+                        let node_id = Uuid::new_v4();
+                        let chunks = chunker.chunk_node(node, source, node_id, 2000).unwrap_or_default();
+
                         nodes.push(CodeNode {
-                            id: Uuid::new_v4(),
+                            id: node_id,
                             kind: NodeKind::Class { bases, decorators },
                             name: class_name.clone(),
                             qualified_name,
@@ -319,7 +334,10 @@ impl Parser for PythonParser {
                             span,
                             source_code,
                             docstring,
+                            parsed_docstring,
                             file_hash: file_hash.to_string(),
+                            comments: None,
+                            chunks,
                         });
 
                         // Enter class context
@@ -332,6 +350,7 @@ impl Parser for PythonParser {
                                 loop {
                                     traverse(
                                         parser,
+                                        chunker,
                                         body_cursor.node(),
                                         source,
                                         path,
@@ -372,10 +391,10 @@ impl Parser for PythonParser {
                     if !func_name.is_empty() {
                         let decorators = parser.extract_decorators(node, source);
                         let signature = parser.extract_function_signature(node, source);
-                        let docstring = if let Some(body) = node.child_by_field_name("body") {
+                        let (docstring, parsed_docstring) = if let Some(body) = node.child_by_field_name("body") {
                             parser.extract_docstring(body, source)
                         } else {
-                            None
+                            (None, None)
                         };
 
                         let qualified_name = parser.build_qualified_name(path, &{
@@ -419,8 +438,11 @@ impl Parser for PythonParser {
                             }
                         };
 
+                        let node_id = Uuid::new_v4();
+                        let chunks = chunker.chunk_node(node, source, node_id, 2000).unwrap_or_default();
+
                         nodes.push(CodeNode {
-                            id: Uuid::new_v4(),
+                            id: node_id,
                             kind,
                             name: func_name,
                             qualified_name,
@@ -428,7 +450,10 @@ impl Parser for PythonParser {
                             span,
                             source_code,
                             docstring,
+                            parsed_docstring,
                             file_hash: file_hash.to_string(),
+                            comments: None,
+                            chunks,
                         });
                     }
                 }
@@ -439,6 +464,7 @@ impl Parser for PythonParser {
                         loop {
                             traverse(
                                 parser,
+                                chunker,
                                 cursor.node(),
                                 source,
                                 path,
@@ -457,6 +483,7 @@ impl Parser for PythonParser {
 
         traverse(
             self,
+            &chunker,
             root,
             content,
             path,
@@ -574,3 +601,7 @@ class Calculator:
         assert!(matches!(nodes[0].kind, NodeKind::Class { .. }));
     }
 }
+
+#[cfg(test)]
+mod chunking_tests;
+

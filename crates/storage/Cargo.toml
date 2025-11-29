@@ -30,3 +30,6 @@ anyhow = { workspace = true }
 
 # IDs
 uuid = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

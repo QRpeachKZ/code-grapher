@@ -107,9 +107,9 @@ impl GraphStore for PetGraphStore {
                 for neighbor_idx in walker {
                     if let Some(node) = self.graph.node_weight(neighbor_idx) {
                         // Filter by edge kind if specified
-                        if let Some(kind) = edge_kind {
+                        if let Some(ref kind) = edge_kind {
                             let edges = self.graph.edges_connecting(index, neighbor_idx);
-                            if edges.clone().any(|e| *e.weight() == kind) {
+                            if edges.clone().any(|e| e.weight() == kind) {
                                 neighbors.push(node.id);
                             }
                         } else {
@@ -196,7 +196,7 @@ impl GraphStore for PetGraphStore {
                         edges.push(CodeEdge {
                             from_id: from_node.id,
                             to_id: to_node.id,
-                            kind: *edge_ref.weight(),
+                            kind: edge_ref.weight().clone(),
                         });
                     }
                 }
@@ -230,7 +230,7 @@ impl GraphStore for PetGraphStore {
                 Some(CodeEdge {
                     from_id: from.id,
                     to_id: to.id,
-                    kind: *edge.weight(),
+                    kind: edge.weight().clone(),
                 })
             })
             .collect();
@@ -255,7 +255,7 @@ impl GraphStore for PetGraphStore {
                 Some(CodeEdge {
                     from_id: from.id,
                     to_id: to.id,
-                    kind: *edge.weight(),
+                    kind: edge.weight().clone(),
                 })
             })
             .collect()
@@ -314,7 +314,10 @@ mod tests {
             },
             source_code: String::new(),
             docstring: None,
+            parsed_docstring: None,
             file_hash: String::new(),
+            comments: None,
+            chunks: Vec::new(),
         }
     }
 

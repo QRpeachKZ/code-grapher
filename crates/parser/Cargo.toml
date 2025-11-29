@@ -21,3 +21,12 @@ anyhow = { workspace = true }
 # Utilities
 sha2 = { workspace = true }
 uuid = { workspace = true }
+
+# Phase 2: Markdown and comment parsing
+pulldown-cmark = { workspace = true }
+serde_yaml = { workspace = true }
+serde = { workspace = true }
+ignore = { workspace = true }
+glob = { workspace = true }
+lazy_static = { workspace = true }
+regex = { workspace = true }
