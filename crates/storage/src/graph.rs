@@ -56,7 +56,15 @@ impl GraphStore for PetGraphStore {
             }
         })?;
 
-        self.graph.add_edge(*from_idx, *to_idx, kind);
+        // Check if this exact edge already exists (deduplicate)
+        let edge_exists = self
+            .graph
+            .edges_connecting(*from_idx, *to_idx)
+            .any(|e| *e.weight() == kind);
+
+        if !edge_exists {
+            self.graph.add_edge(*from_idx, *to_idx, kind);
+        }
         Ok(())
     }
 
@@ -164,6 +172,7 @@ impl GraphStore for PetGraphStore {
         let mut nodes = Vec::new();
         let mut edges = Vec::new();
         let mut visited = std::collections::HashSet::new();
+        let mut seen_edges: std::collections::HashSet<(NodeId, NodeId, String)> = std::collections::HashSet::new();
 
         let start_idx = match self.node_map.get(&start) {
             Some(&idx) => idx,
@@ -193,17 +202,20 @@ impl GraphStore for PetGraphStore {
             };
 
             for neighbor_idx in neighbors {
-                // Add edges
+                // Add edges (with deduplication)
                 for edge_ref in self.graph.edges_connecting(current_idx, neighbor_idx) {
                     if let (Some(from_node), Some(to_node)) = (
                         self.graph.node_weight(petgraph::visit::EdgeRef::source(&edge_ref)),
                         self.graph.node_weight(petgraph::visit::EdgeRef::target(&edge_ref)),
                     ) {
-                        edges.push(CodeEdge {
-                            from_id: from_node.id,
-                            to_id: to_node.id,
-                            kind: edge_ref.weight().clone(),
-                        });
+                        let edge_key = (from_node.id, to_node.id, edge_ref.weight().as_str().to_string());
+                        if seen_edges.insert(edge_key) {
+                            edges.push(CodeEdge {
+                                from_id: from_node.id,
+                                to_id: to_node.id,
+                                kind: edge_ref.weight().clone(),
+                            });
+                        }
                     }
                 }
 

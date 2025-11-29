@@ -1,5 +1,5 @@
 use code_grapher_core::{
-    CodeEdge, CodeNode, EdgeKind, NodeId, NodeKind, Parser, Result, Span,
+    CodeEdge, CodeNode, EdgeKind, MethodKind, NodeId, NodeKind, Parser, Result, Span,
 };
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -33,22 +33,55 @@ impl RustParser {
         })
     }
 
+    /// Build qualified name from file path and context stack.
+    /// Example: "crates/parser/src/rust.rs" + ["RustParser", "new"] -> "rust::RustParser::new"
+    fn build_qualified_name(&self, file_path: &Path, context: &[String]) -> String {
+        let mut parts: Vec<String> = Vec::new();
+
+        // Extract module name from file path
+        if let Some(file_stem) = file_path.file_stem() {
+            if let Some(stem) = file_stem.to_str() {
+                // Skip lib.rs and mod.rs - use parent directory name instead
+                if stem == "lib" || stem == "mod" {
+                    if let Some(parent) = file_path.parent() {
+                        if let Some(parent_name) = parent.file_name() {
+                            if let Some(name) = parent_name.to_str() {
+                                parts.push(name.to_string());
+                            }
+                        }
+                    }
+                } else {
+                    parts.push(stem.to_string());
+                }
+            }
+        }
+
+        // Add context (struct/impl/trait names)
+        parts.extend(context.iter().cloned());
+
+        parts.join("::")
+    }
+
     fn extract_docstring(&self, node: Node, source: &str) -> Option<String> {
-        // Look for doc comments (/// or ///)
+        // Collect all consecutive doc comments before the node
+        let mut doc_lines = Vec::new();
         let mut sibling = node.prev_sibling();
 
         while let Some(s) = sibling {
             if s.kind() == "line_comment" {
                 if let Ok(text) = s.utf8_text(source.as_bytes()) {
-                    if text.starts_with("///") || text.starts_with("//!") {
-                        let doc = text
-                            .trim_start_matches(|c| c == '/' || c == '!')
-                            .trim()
-                            .to_string();
-                        return Some(doc);
+                    if text.starts_with("///") {
+                        let doc = text.trim_start_matches('/').trim().to_string();
+                        doc_lines.push(doc);
+                        sibling = s.prev_sibling();
+                        continue;
+                    } else if text.starts_with("//!") {
+                        let doc = text.trim_start_matches('/').trim_start_matches('!').trim().to_string();
+                        doc_lines.push(doc);
+                        sibling = s.prev_sibling();
+                        continue;
                     }
                 }
-                sibling = s.prev_sibling();
             } else if s.kind() == "block_comment" {
                 if let Ok(text) = s.utf8_text(source.as_bytes()) {
                     if text.starts_with("/**") || text.starts_with("/*!") {
@@ -57,20 +90,22 @@ impl RustParser {
                             .trim_end_matches(|c| c == '*' || c == '/')
                             .trim()
                             .to_string();
-                        return Some(doc);
+                        doc_lines.push(doc);
                     }
                 }
-                break;
-            } else {
-                break;
             }
+            break;
         }
 
-        None
+        if doc_lines.is_empty() {
+            None
+        } else {
+            doc_lines.reverse();
+            Some(doc_lines.join("\n"))
+        }
     }
 
     fn extract_function_signature(&self, node: Node, source: &str) -> String {
-        // Extract function name and parameters
         let mut signature = String::new();
 
         let mut cursor = node.walk();
@@ -93,7 +128,7 @@ impl RustParser {
                     }
                     "return_type" => {
                         if let Ok(text) = child.utf8_text(source.as_bytes()) {
-                            signature.push_str(" ");
+                            signature.push(' ');
                             signature.push_str(text);
                         }
                     }
@@ -111,103 +146,6 @@ impl RustParser {
         }
 
         signature
-    }
-
-
-    fn create_code_node(
-        &self,
-        node: Node,
-        source: &str,
-        file_path: &Path,
-        file_hash: &str,
-    ) -> Result<CodeNode> {
-        let id = Uuid::new_v4();
-        let start_byte = node.start_byte();
-        let end_byte = node.end_byte();
-        let start_line = node.start_position().row + 1;
-        let end_line = node.end_position().row + 1;
-
-        let source_code = node
-            .utf8_text(source.as_bytes())
-            .unwrap_or("".into())
-            .to_string();
-
-        let docstring = self.extract_docstring(node, source);
-
-        let (kind, name, qualified_name) = match node.kind() {
-            "function_item" => {
-                let sig = self.extract_function_signature(node, source);
-                let fn_name = self.extract_function_name(node, source);
-                (
-                    NodeKind::Function {
-                        signature: sig,
-                        is_async: self.is_async_function(node, source),
-                        decorators: vec![],
-                    },
-                    fn_name.clone(),
-                    fn_name,
-                )
-            }
-            "struct_item" => {
-                let struct_name = self.extract_struct_name(node, source);
-                (NodeKind::Class {
-                    bases: vec![],
-                    decorators: vec![],
-                }, struct_name.clone(), struct_name)
-            }
-            "trait_item" => {
-                let trait_name = self.extract_trait_name(node, source);
-                (NodeKind::Class {
-                    bases: vec![],
-                    decorators: vec![],
-                }, trait_name.clone(), trait_name)
-            }
-            "impl_item" => {
-                let impl_name = self.extract_impl_name(node, source);
-                (NodeKind::Class {
-                    bases: vec![],
-                    decorators: vec![],
-                }, impl_name.clone(), impl_name)
-            }
-            "mod_item" => {
-                let mod_name = self.extract_mod_name(node, source);
-                (NodeKind::Module, mod_name.clone(), mod_name)
-            }
-            "enum_item" => {
-                let enum_name = self.extract_enum_name(node, source);
-                (NodeKind::Class {
-                    bases: vec![],
-                    decorators: vec![],
-                }, enum_name.clone(), enum_name)
-            }
-            _ => return Err(code_grapher_core::CodeGrapherError::ParseError {
-                path: file_path.to_string_lossy().to_string(),
-                reason: format!("Unsupported node kind: {}", node.kind()),
-            }),
-        };
-
-        let chunker = RustChunker::new(2000);
-        let chunks = chunker.chunk_node(node, source, id, 2000)?;
-
-        Ok(CodeNode {
-            id,
-            kind,
-            name,
-            qualified_name,
-            file_path: file_path.to_path_buf(),
-            span: Span {
-                start_byte,
-                end_byte,
-                start_line,
-                end_line,
-            },
-            source_code,
-            docstring,
-            parsed_docstring: None,  // Rust doc comments parsing not implemented yet
-            file_hash: file_hash.to_string(),
-            comments: None,
-            chunks,
-        })
     }
 
     fn extract_function_name(&self, node: Node, source: &str) -> String {
@@ -267,24 +205,49 @@ impl RustParser {
         "unknown".to_string()
     }
 
-    fn extract_impl_name(&self, node: Node, source: &str) -> String {
-        // Try to extract the type being implemented for
+    /// Extract impl block info: type name and optional trait.
+    /// Returns (type_name, Option<trait_name>)
+    fn extract_impl_info(&self, node: Node, source: &str) -> (String, Option<String>) {
+        let mut type_name = String::new();
+        let mut trait_name: Option<String> = None;
+        let mut found_for = false;
+
         let mut cursor = node.walk();
         if cursor.goto_first_child() {
             loop {
                 let child = cursor.node();
-                if child.kind() == "type_identifier" || child.kind() == "generic_type" {
-                    return child
-                        .utf8_text(source.as_bytes())
-                        .unwrap_or("impl")
-                        .to_string();
+                match child.kind() {
+                    "type_identifier" | "generic_type" => {
+                        let name = child
+                            .utf8_text(source.as_bytes())
+                            .unwrap_or("impl")
+                            .to_string();
+
+                        if found_for {
+                            // After "for" keyword - this is the type being impl'd
+                            type_name = name;
+                        } else if trait_name.is_none() {
+                            // First type identifier could be trait or type
+                            trait_name = Some(name);
+                        }
+                    }
+                    "for" => {
+                        found_for = true;
+                    }
+                    _ => {}
                 }
                 if !cursor.goto_next_sibling() {
                     break;
                 }
             }
         }
-        "impl".to_string()
+
+        // If no "for" keyword, the first identifier was the type, not a trait
+        if !found_for {
+            type_name = trait_name.take().unwrap_or_else(|| "impl".to_string());
+        }
+
+        (type_name, trait_name)
     }
 
     fn extract_mod_name(&self, node: Node, source: &str) -> String {
@@ -326,14 +289,211 @@ impl RustParser {
     }
 
     fn is_async_function(&self, node: Node, source: &str) -> bool {
+        // Check for async keyword at the start
+        let mut cursor = node.walk();
+        if cursor.goto_first_child() {
+            let first = cursor.node();
+            if first.kind() == "async" {
+                return true;
+            }
+        }
+        // Fallback: check text
         let text = node.utf8_text(source.as_bytes()).unwrap_or("");
-        text.contains("async")
+        text.trim_start().starts_with("async")
     }
 
-    /// Extract call edges from function bodies.
-    ///
-    /// Analyzes the source code of each function node to find
-    /// function calls and creates `EdgeKind::Calls` edges.
+    /// Determine method kind based on signature.
+    fn determine_method_kind(&self, node: Node, source: &str) -> MethodKind {
+        // Check for &self, &mut self, self parameters
+        let mut cursor = node.walk();
+        if cursor.goto_first_child() {
+            loop {
+                let child = cursor.node();
+                if child.kind() == "parameters" {
+                    if let Ok(params) = child.utf8_text(source.as_bytes()) {
+                        if params.contains("&self") || params.contains("&mut self") || params.contains("self") {
+                            return MethodKind::Instance;
+                        }
+                    }
+                    // No self parameter - static method
+                    return MethodKind::Static;
+                }
+                if !cursor.goto_next_sibling() {
+                    break;
+                }
+            }
+        }
+        MethodKind::Static
+    }
+
+    /// Extract methods from an impl block.
+    fn extract_impl_methods(
+        &self,
+        impl_node: Node,
+        source: &str,
+        file_path: &Path,
+        file_hash: &str,
+        impl_type_name: &str,
+        context: &[String],
+    ) -> Result<Vec<CodeNode>> {
+        let mut methods = Vec::new();
+        let chunker = RustChunker::new(2000);
+
+        // Find the declaration_list (impl body)
+        let mut cursor = impl_node.walk();
+        if cursor.goto_first_child() {
+            loop {
+                let child = cursor.node();
+                if child.kind() == "declaration_list" {
+                    // Iterate over items in the impl body
+                    let mut body_cursor = child.walk();
+                    if body_cursor.goto_first_child() {
+                        loop {
+                            let item = body_cursor.node();
+                            if item.kind() == "function_item" {
+                                let fn_name = self.extract_function_name(item, source);
+                                let signature = self.extract_function_signature(item, source);
+                                let docstring = self.extract_docstring(item, source);
+                                let method_kind = self.determine_method_kind(item, source);
+
+                                // Build context with impl type
+                                let mut method_context = context.to_vec();
+                                method_context.push(impl_type_name.to_string());
+                                method_context.push(fn_name.clone());
+
+                                let qualified_name = self.build_qualified_name(file_path, &method_context);
+                                let id = Uuid::new_v4();
+
+                                let source_code = item
+                                    .utf8_text(source.as_bytes())
+                                    .unwrap_or("")
+                                    .to_string();
+
+                                let chunks = chunker.chunk_node(item, source, id, 2000)?;
+
+                                methods.push(CodeNode {
+                                    id,
+                                    kind: NodeKind::Method {
+                                        signature,
+                                        kind: method_kind,
+                                        decorators: vec![],
+                                    },
+                                    name: fn_name,
+                                    qualified_name,
+                                    file_path: file_path.to_path_buf(),
+                                    span: Span {
+                                        start_byte: item.start_byte(),
+                                        end_byte: item.end_byte(),
+                                        start_line: item.start_position().row + 1,
+                                        end_line: item.end_position().row + 1,
+                                    },
+                                    source_code,
+                                    docstring,
+                                    parsed_docstring: None,
+                                    file_hash: file_hash.to_string(),
+                                    comments: None,
+                                    chunks,
+                                });
+                            }
+                            if !body_cursor.goto_next_sibling() {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if !cursor.goto_next_sibling() {
+                    break;
+                }
+            }
+        }
+
+        Ok(methods)
+    }
+
+    /// Extract trait methods (signatures without bodies).
+    fn extract_trait_methods(
+        &self,
+        trait_node: Node,
+        source: &str,
+        file_path: &Path,
+        file_hash: &str,
+        trait_name: &str,
+        context: &[String],
+    ) -> Result<Vec<CodeNode>> {
+        let mut methods = Vec::new();
+        let chunker = RustChunker::new(2000);
+
+        // Find the declaration_list (trait body)
+        let mut cursor = trait_node.walk();
+        if cursor.goto_first_child() {
+            loop {
+                let child = cursor.node();
+                if child.kind() == "declaration_list" {
+                    let mut body_cursor = child.walk();
+                    if body_cursor.goto_first_child() {
+                        loop {
+                            let item = body_cursor.node();
+                            // Match both function_item and function_signature_item
+                            if item.kind() == "function_item" || item.kind() == "function_signature_item" {
+                                let fn_name = self.extract_function_name(item, source);
+                                let signature = self.extract_function_signature(item, source);
+                                let docstring = self.extract_docstring(item, source);
+                                let method_kind = self.determine_method_kind(item, source);
+
+                                let mut method_context = context.to_vec();
+                                method_context.push(trait_name.to_string());
+                                method_context.push(fn_name.clone());
+
+                                let qualified_name = self.build_qualified_name(file_path, &method_context);
+                                let id = Uuid::new_v4();
+
+                                let source_code = item
+                                    .utf8_text(source.as_bytes())
+                                    .unwrap_or("")
+                                    .to_string();
+
+                                let chunks = chunker.chunk_node(item, source, id, 2000)?;
+
+                                methods.push(CodeNode {
+                                    id,
+                                    kind: NodeKind::Method {
+                                        signature,
+                                        kind: method_kind,
+                                        decorators: vec![],
+                                    },
+                                    name: fn_name,
+                                    qualified_name,
+                                    file_path: file_path.to_path_buf(),
+                                    span: Span {
+                                        start_byte: item.start_byte(),
+                                        end_byte: item.end_byte(),
+                                        start_line: item.start_position().row + 1,
+                                        end_line: item.end_position().row + 1,
+                                    },
+                                    source_code,
+                                    docstring,
+                                    parsed_docstring: None,
+                                    file_hash: file_hash.to_string(),
+                                    comments: None,
+                                    chunks,
+                                });
+                            }
+                            if !body_cursor.goto_next_sibling() {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if !cursor.goto_next_sibling() {
+                    break;
+                }
+            }
+        }
+
+        Ok(methods)
+    }
+
+    /// Extract call edges from function/method bodies.
     fn extract_call_edges<'a>(
         &self,
         nodes: &[CodeNode],
@@ -343,8 +503,6 @@ impl RustParser {
     ) -> Result<Vec<CodeEdge>> {
         let mut edges = Vec::new();
 
-        // Tree-sitter query for function calls
-        // Matches: identifier() and path::to::function()
         let call_query = match Query::new(
             &tree_sitter_rust::LANGUAGE.into(),
             r#"
@@ -367,14 +525,12 @@ impl RustParser {
             }
         };
 
-        // Process each function node
+        // Process each function and method node
         for node in nodes {
-            // Only process functions
-            if !matches!(node.kind, NodeKind::Function { .. }) {
+            if !matches!(node.kind, NodeKind::Function { .. } | NodeKind::Method { .. }) {
                 continue;
             }
 
-            // Parse the node's source code
             let tree = {
                 let mut parser = self.parser.lock().map_err(|e| {
                     code_grapher_core::CodeGrapherError::ParseError {
@@ -400,19 +556,16 @@ impl RustParser {
                         Err(_) => continue,
                     };
 
-                    // Skip common macros and std functions
                     if is_rust_builtin(called_name) {
                         continue;
                     }
 
-                    // Try to resolve the called function
                     if let Some(target_id) = self.resolve_call_target(
                         called_name,
                         node,
                         name_to_id,
                         simple_name_to_nodes,
                     ) {
-                        // Don't create self-referential edges
                         if target_id != node.id {
                             edges.push(CodeEdge {
                                 from_id: node.id,
@@ -438,10 +591,20 @@ impl RustParser {
     ) -> Option<NodeId> {
         // Try qualified name (same module path)
         let module_prefix = caller.qualified_name.rsplit_once("::").map(|(m, _)| m).unwrap_or("");
-        let qualified = format!("{}::{}", module_prefix, called_name);
 
-        if let Some(&target_id) = name_to_id.get(&qualified) {
-            return Some(target_id);
+        if !module_prefix.is_empty() {
+            let qualified = format!("{}::{}", module_prefix, called_name);
+            if let Some(&target_id) = name_to_id.get(&qualified) {
+                return Some(target_id);
+            }
+        }
+
+        // Try with parent's parent (for methods in same impl block)
+        if let Some((grandparent, _)) = module_prefix.rsplit_once("::") {
+            let qualified = format!("{}::{}", grandparent, called_name);
+            if let Some(&target_id) = name_to_id.get(&qualified) {
+                return Some(target_id);
+            }
         }
 
         // Try simple name lookup
@@ -469,7 +632,6 @@ impl RustParser {
     ) -> Result<Vec<CodeEdge>> {
         let mut edges = Vec::new();
 
-        // Tree-sitter query for use statements
         let use_query = match Query::new(
             &tree_sitter_rust::LANGUAGE.into(),
             r#"
@@ -492,7 +654,6 @@ impl RustParser {
         };
 
         for (file_path, content) in file_contents {
-            // Parse the file
             let tree = {
                 let mut parser = self.parser.lock().map_err(|e| {
                     code_grapher_core::CodeGrapherError::ParseError {
@@ -507,11 +668,12 @@ impl RustParser {
                 continue;
             };
 
-            // Find functions in this file
-            let file_functions: Vec<&CodeNode> = nodes
+            // Find functions and methods in this file
+            let file_callables: Vec<&CodeNode> = nodes
                 .iter()
                 .filter(|n| {
-                    n.file_path == *file_path && matches!(n.kind, NodeKind::Function { .. })
+                    n.file_path == *file_path
+                        && matches!(n.kind, NodeKind::Function { .. } | NodeKind::Method { .. })
                 })
                 .collect();
 
@@ -528,6 +690,8 @@ impl RustParser {
 
                     // Skip std, crate, super, self
                     if use_path.starts_with("std::")
+                        || use_path.starts_with("core::")
+                        || use_path.starts_with("alloc::")
                         || use_path.starts_with("crate::")
                         || use_path.starts_with("super::")
                         || use_path.starts_with("self::")
@@ -535,18 +699,15 @@ impl RustParser {
                         continue;
                     }
 
-                    // Extract the final identifier
                     let final_name = use_path.rsplit("::").next().unwrap_or(use_path);
-
-                    // Try to find the imported symbol
                     let use_path_string = use_path.to_string();
                     let final_name_string = final_name.to_string();
+
                     let target_id = if let Some(&id) = name_to_id.get(use_path) {
                         Some(id)
                     } else if let Some(candidates) = simple_name_to_nodes.get(final_name) {
                         candidates.first().map(|n| n.id)
                     } else {
-                        // Try matching with the use path as suffix
                         name_to_id
                             .iter()
                             .find(|(qn, _)| qn.ends_with(&use_path_string) || qn.ends_with(&final_name_string))
@@ -554,9 +715,7 @@ impl RustParser {
                     };
 
                     if let Some(target_id) = target_id {
-                        // Link from each function in this file to the imported symbol
-                        for func in &file_functions {
-                            // Only create edge if function actually uses the import
+                        for func in &file_callables {
                             if func.source_code.contains(final_name) {
                                 edges.push(CodeEdge {
                                     from_id: func.id,
@@ -571,6 +730,32 @@ impl RustParser {
         }
 
         Ok(edges)
+    }
+
+    /// Extract Contains edges (struct -> impl, impl -> method, trait -> method).
+    fn extract_contains_edges(
+        &self,
+        nodes: &[CodeNode],
+        name_to_id: &HashMap<String, NodeId>,
+    ) -> Vec<CodeEdge> {
+        let mut edges = Vec::new();
+
+        for node in nodes {
+            // Extract parent from qualified name
+            if let Some((parent_qn, _)) = node.qualified_name.rsplit_once("::") {
+                if let Some(&parent_id) = name_to_id.get(parent_qn) {
+                    if parent_id != node.id {
+                        edges.push(CodeEdge {
+                            from_id: parent_id,
+                            to_id: node.id,
+                            kind: EdgeKind::Contains,
+                        });
+                    }
+                }
+            }
+        }
+
+        edges
     }
 }
 
@@ -666,44 +851,288 @@ fn is_rust_builtin(name: &str) -> bool {
 
 impl Parser for RustParser {
     fn parse_file(&self, file_path: &Path, source: &str) -> Result<Vec<CodeNode>> {
-        let mut parser = self.parser.lock().unwrap();
-        let tree = parser
+        let mut parser_guard = self.parser.lock().map_err(|e| {
+            code_grapher_core::CodeGrapherError::ParseError {
+                path: file_path.to_string_lossy().to_string(),
+                reason: format!("Lock error: {}", e),
+            }
+        })?;
+
+        let tree = parser_guard
             .parse(source, None)
             .ok_or(code_grapher_core::CodeGrapherError::ParseError {
                 path: file_path.to_string_lossy().to_string(),
                 reason: "Failed to parse Rust source".to_string(),
             })?;
 
-        // Compute file hash
+        drop(parser_guard); // Release lock early
+
         let mut hasher = Sha256::new();
         hasher.update(source.as_bytes());
         let file_hash = format!("{:x}", hasher.finalize());
 
         let mut nodes = Vec::new();
-        let cursor = tree.walk();
-        let mut stack = vec![cursor.node()];
+        let chunker = RustChunker::new(2000);
 
-        while !stack.is_empty() {
-            let node = stack.pop().unwrap();
+        // Use a worklist with context for tracking parent structs/traits
+        let mut stack: Vec<(Node, Vec<String>)> = vec![(tree.root_node(), vec![])];
 
-            // Process top-level definitions
+        while let Some((node, context)) = stack.pop() {
             match node.kind() {
-                "function_item" | "struct_item" | "trait_item" | "impl_item" | "mod_item"
-                | "enum_item" => {
-                    if let Ok(code_node) = self.create_code_node(node, source, file_path, &file_hash)
-                    {
-                        nodes.push(code_node);
+                "function_item" => {
+                    // Top-level function (not in impl)
+                    if context.is_empty() {
+                        let fn_name = self.extract_function_name(node, source);
+                        let signature = self.extract_function_signature(node, source);
+                        let docstring = self.extract_docstring(node, source);
+                        let is_async = self.is_async_function(node, source);
+
+                        let mut fn_context = context.clone();
+                        fn_context.push(fn_name.clone());
+                        let qualified_name = self.build_qualified_name(file_path, &fn_context);
+
+                        let id = Uuid::new_v4();
+                        let source_code = node
+                            .utf8_text(source.as_bytes())
+                            .unwrap_or("")
+                            .to_string();
+
+                        let chunks = chunker.chunk_node(node, source, id, 2000)?;
+
+                        nodes.push(CodeNode {
+                            id,
+                            kind: NodeKind::Function {
+                                signature,
+                                is_async,
+                                decorators: vec![],
+                            },
+                            name: fn_name,
+                            qualified_name,
+                            file_path: file_path.to_path_buf(),
+                            span: Span {
+                                start_byte: node.start_byte(),
+                                end_byte: node.end_byte(),
+                                start_line: node.start_position().row + 1,
+                                end_line: node.end_position().row + 1,
+                            },
+                            source_code,
+                            docstring,
+                            parsed_docstring: None,
+                            file_hash: file_hash.clone(),
+                            comments: None,
+                            chunks,
+                        });
                     }
+                    // Functions inside impl are handled in impl_item
+                }
+                "struct_item" => {
+                    let struct_name = self.extract_struct_name(node, source);
+                    let docstring = self.extract_docstring(node, source);
+
+                    let mut struct_context = context.clone();
+                    struct_context.push(struct_name.clone());
+                    let qualified_name = self.build_qualified_name(file_path, &struct_context);
+
+                    let id = Uuid::new_v4();
+                    let source_code = node
+                        .utf8_text(source.as_bytes())
+                        .unwrap_or("")
+                        .to_string();
+
+                    let chunks = chunker.chunk_node(node, source, id, 2000)?;
+
+                    nodes.push(CodeNode {
+                        id,
+                        kind: NodeKind::Class {
+                            bases: vec![],
+                            decorators: vec![],
+                        },
+                        name: struct_name,
+                        qualified_name,
+                        file_path: file_path.to_path_buf(),
+                        span: Span {
+                            start_byte: node.start_byte(),
+                            end_byte: node.end_byte(),
+                            start_line: node.start_position().row + 1,
+                            end_line: node.end_position().row + 1,
+                        },
+                        source_code,
+                        docstring,
+                        parsed_docstring: None,
+                        file_hash: file_hash.clone(),
+                        comments: None,
+                        chunks,
+                    });
+                }
+                "enum_item" => {
+                    let enum_name = self.extract_enum_name(node, source);
+                    let docstring = self.extract_docstring(node, source);
+
+                    let mut enum_context = context.clone();
+                    enum_context.push(enum_name.clone());
+                    let qualified_name = self.build_qualified_name(file_path, &enum_context);
+
+                    let id = Uuid::new_v4();
+                    let source_code = node
+                        .utf8_text(source.as_bytes())
+                        .unwrap_or("")
+                        .to_string();
+
+                    let chunks = chunker.chunk_node(node, source, id, 2000)?;
+
+                    nodes.push(CodeNode {
+                        id,
+                        kind: NodeKind::Class {
+                            bases: vec![],
+                            decorators: vec![],
+                        },
+                        name: enum_name,
+                        qualified_name,
+                        file_path: file_path.to_path_buf(),
+                        span: Span {
+                            start_byte: node.start_byte(),
+                            end_byte: node.end_byte(),
+                            start_line: node.start_position().row + 1,
+                            end_line: node.end_position().row + 1,
+                        },
+                        source_code,
+                        docstring,
+                        parsed_docstring: None,
+                        file_hash: file_hash.clone(),
+                        comments: None,
+                        chunks,
+                    });
+                }
+                "trait_item" => {
+                    let trait_name = self.extract_trait_name(node, source);
+                    let docstring = self.extract_docstring(node, source);
+
+                    let mut trait_context = context.clone();
+                    trait_context.push(trait_name.clone());
+                    let qualified_name = self.build_qualified_name(file_path, &trait_context);
+
+                    let id = Uuid::new_v4();
+                    let source_code = node
+                        .utf8_text(source.as_bytes())
+                        .unwrap_or("")
+                        .to_string();
+
+                    let chunks = chunker.chunk_node(node, source, id, 2000)?;
+
+                    nodes.push(CodeNode {
+                        id,
+                        kind: NodeKind::Class {
+                            bases: vec![],
+                            decorators: vec!["trait".to_string()],
+                        },
+                        name: trait_name.clone(),
+                        qualified_name,
+                        file_path: file_path.to_path_buf(),
+                        span: Span {
+                            start_byte: node.start_byte(),
+                            end_byte: node.end_byte(),
+                            start_line: node.start_position().row + 1,
+                            end_line: node.end_position().row + 1,
+                        },
+                        source_code,
+                        docstring,
+                        parsed_docstring: None,
+                        file_hash: file_hash.clone(),
+                        comments: None,
+                        chunks,
+                    });
+
+                    // Extract trait methods
+                    let trait_methods = self.extract_trait_methods(
+                        node,
+                        source,
+                        file_path,
+                        &file_hash,
+                        &trait_name,
+                        &context,
+                    )?;
+                    nodes.extend(trait_methods);
+
+                    // Skip adding children - methods are already extracted
+                    continue;
+                }
+                "impl_item" => {
+                    let (impl_type, _trait_impl) = self.extract_impl_info(node, source);
+
+                    // Don't create a separate node for impl blocks -
+                    // just extract methods and link them to the struct/type
+                    let impl_methods = self.extract_impl_methods(
+                        node,
+                        source,
+                        file_path,
+                        &file_hash,
+                        &impl_type,
+                        &context,
+                    )?;
+                    nodes.extend(impl_methods);
+
+                    // Skip adding children - methods are already extracted
+                    continue;
+                }
+                "mod_item" => {
+                    let mod_name = self.extract_mod_name(node, source);
+                    let docstring = self.extract_docstring(node, source);
+
+                    let mut mod_context = context.clone();
+                    mod_context.push(mod_name.clone());
+                    let qualified_name = self.build_qualified_name(file_path, &mod_context);
+
+                    let id = Uuid::new_v4();
+                    let source_code = node
+                        .utf8_text(source.as_bytes())
+                        .unwrap_or("")
+                        .to_string();
+
+                    let chunks = chunker.chunk_node(node, source, id, 2000)?;
+
+                    nodes.push(CodeNode {
+                        id,
+                        kind: NodeKind::Module,
+                        name: mod_name.clone(),
+                        qualified_name,
+                        file_path: file_path.to_path_buf(),
+                        span: Span {
+                            start_byte: node.start_byte(),
+                            end_byte: node.end_byte(),
+                            start_line: node.start_position().row + 1,
+                            end_line: node.end_position().row + 1,
+                        },
+                        source_code,
+                        docstring,
+                        parsed_docstring: None,
+                        file_hash: file_hash.clone(),
+                        comments: None,
+                        chunks,
+                    });
+
+                    // For inline modules, add children with updated context
+                    let mut new_context = context.clone();
+                    new_context.push(mod_name);
+
+                    let mut child_cursor = node.walk();
+                    if child_cursor.goto_first_child() {
+                        loop {
+                            stack.push((child_cursor.node(), new_context.clone()));
+                            if !child_cursor.goto_next_sibling() {
+                                break;
+                            }
+                        }
+                    }
+                    continue; // Skip default child processing
                 }
                 _ => {}
             }
 
-            // Add children to stack
+            // Add children to stack with same context
             let mut child_cursor = node.walk();
             if child_cursor.goto_first_child() {
                 loop {
-                    let child = child_cursor.node();
-                    stack.push(child);
+                    stack.push((child_cursor.node(), context.clone()));
                     if !child_cursor.goto_next_sibling() {
                         break;
                     }
@@ -727,7 +1156,6 @@ impl Parser for RustParser {
             .map(|n| (n.qualified_name.clone(), n.id))
             .collect();
 
-        // Build map by simple name for fallback resolution
         let simple_name_to_nodes: HashMap<&str, Vec<&CodeNode>> = {
             let mut map: HashMap<&str, Vec<&CodeNode>> = HashMap::new();
             for node in nodes {
@@ -735,6 +1163,10 @@ impl Parser for RustParser {
             }
             map
         };
+
+        // Extract Contains edges (impl -> method, trait -> method)
+        let contains_edges = self.extract_contains_edges(nodes, &name_to_id);
+        edges.extend(contains_edges);
 
         // Extract call edges from function bodies
         let call_edges = self.extract_call_edges(nodes, file_contents, &name_to_id, &simple_name_to_nodes)?;
@@ -778,6 +1210,7 @@ fn hello() {
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].name, "hello");
         assert!(matches!(nodes[0].kind, NodeKind::Function { .. }));
+        assert_eq!(nodes[0].qualified_name, "test::hello");
     }
 
     #[test]
@@ -795,21 +1228,63 @@ struct Point {
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].name, "Point");
         assert!(matches!(nodes[0].kind, NodeKind::Class { .. }));
+        assert_eq!(nodes[0].qualified_name, "test::Point");
     }
 
     #[test]
-    fn test_parse_trait() {
+    fn test_parse_impl_with_methods() {
         let parser = RustParser::new().unwrap();
         let source = r#"
-trait Animal {
-    fn speak(&self);
+struct Calculator;
+
+impl Calculator {
+    fn new() -> Self {
+        Calculator
+    }
+
+    fn add(&self, a: i32, b: i32) -> i32 {
+        a + b
+    }
 }
 "#;
 
         let nodes = parser.parse_file(&PathBuf::from("test.rs"), source).unwrap();
 
-        assert_eq!(nodes.len(), 1);
-        assert_eq!(nodes[0].name, "Animal");
+        // struct + 2 methods = 3 (impl block doesn't create separate node)
+        assert_eq!(nodes.len(), 3, "Expected struct + 2 methods");
+
+        let struct_node = nodes.iter().find(|n| n.name == "Calculator").unwrap();
+        assert_eq!(struct_node.qualified_name, "test::Calculator");
+
+        let new_node = nodes.iter().find(|n| n.name == "new").unwrap();
+        assert_eq!(new_node.qualified_name, "test::Calculator::new");
+        assert!(matches!(new_node.kind, NodeKind::Method { kind: MethodKind::Static, .. }));
+
+        let add_node = nodes.iter().find(|n| n.name == "add").unwrap();
+        assert_eq!(add_node.qualified_name, "test::Calculator::add");
+        assert!(matches!(add_node.kind, NodeKind::Method { kind: MethodKind::Instance, .. }));
+    }
+
+    #[test]
+    fn test_parse_trait_with_methods() {
+        let parser = RustParser::new().unwrap();
+        let source = r#"
+trait Animal {
+    fn speak(&self);
+    fn name(&self) -> String;
+}
+"#;
+
+        let nodes = parser.parse_file(&PathBuf::from("test.rs"), source).unwrap();
+
+        // trait + 2 methods = 3
+        assert_eq!(nodes.len(), 3);
+
+        let trait_node = nodes.iter().find(|n| n.name == "Animal").unwrap();
+        assert_eq!(trait_node.qualified_name, "test::Animal");
+
+        let speak_node = nodes.iter().find(|n| n.name == "speak").unwrap();
+        assert_eq!(speak_node.qualified_name, "test::Animal::speak");
     }
 
     #[test]
@@ -832,7 +1307,6 @@ fn main() {
             .extract_edges(&nodes, &[(path, source.to_string())])
             .unwrap();
 
-        // Should find main -> helper call edge
         let call_edges: Vec<_> = edges
             .iter()
             .filter(|e| e.kind == EdgeKind::Calls)
@@ -843,16 +1317,52 @@ fn main() {
             "Should find at least one call edge"
         );
 
-        // Find the main and helper nodes
         let main_node = nodes.iter().find(|n| n.name == "main").unwrap();
         let helper_node = nodes.iter().find(|n| n.name == "helper").unwrap();
 
-        // Verify there's a call edge from main to helper
         let has_main_to_helper = call_edges
             .iter()
             .any(|e| e.from_id == main_node.id && e.to_id == helper_node.id);
 
         assert!(has_main_to_helper, "Should find main -> helper call edge");
+    }
+
+    #[test]
+    fn test_extract_contains_edges() {
+        let parser = RustParser::new().unwrap();
+        let source = r#"
+struct Foo;
+
+impl Foo {
+    fn bar(&self) {}
+}
+"#;
+
+        let path = PathBuf::from("test.rs");
+        let nodes = parser.parse_file(&path, source).unwrap();
+        let edges = parser
+            .extract_edges(&nodes, &[(path, source.to_string())])
+            .unwrap();
+
+        let contains_edges: Vec<_> = edges
+            .iter()
+            .filter(|e| e.kind == EdgeKind::Contains)
+            .collect();
+
+        assert!(
+            !contains_edges.is_empty(),
+            "Should find contains edges"
+        );
+
+        // Methods are contained by the struct (via qualified name hierarchy)
+        let foo_node = nodes.iter().find(|n| n.name == "Foo").unwrap();
+        let bar_node = nodes.iter().find(|n| n.name == "bar").unwrap();
+
+        let has_foo_to_bar = contains_edges
+            .iter()
+            .any(|e| e.from_id == foo_node.id && e.to_id == bar_node.id);
+
+        assert!(has_foo_to_bar, "Should find Foo -> bar contains edge");
     }
 
     #[test]
@@ -870,7 +1380,6 @@ fn recursive() {
             .extract_edges(&nodes, &[(path, source.to_string())])
             .unwrap();
 
-        // Should NOT find self-referential call edge
         let recursive_node = nodes.iter().find(|n| n.name == "recursive").unwrap();
         let self_call_edges: Vec<_> = edges
             .iter()
@@ -880,6 +1389,47 @@ fn recursive() {
         assert!(
             self_call_edges.is_empty(),
             "Should not create self-referential edges"
+        );
+    }
+
+    #[test]
+    fn test_method_calls_within_impl() {
+        let parser = RustParser::new().unwrap();
+        let source = r#"
+struct Service;
+
+impl Service {
+    fn helper(&self) -> i32 {
+        42
+    }
+
+    fn caller(&self) -> i32 {
+        self.helper()
+    }
+}
+"#;
+
+        let path = PathBuf::from("test.rs");
+        let nodes = parser.parse_file(&path, source).unwrap();
+        let edges = parser
+            .extract_edges(&nodes, &[(path, source.to_string())])
+            .unwrap();
+
+        let call_edges: Vec<_> = edges
+            .iter()
+            .filter(|e| e.kind == EdgeKind::Calls)
+            .collect();
+
+        let caller_node = nodes.iter().find(|n| n.name == "caller").unwrap();
+        let helper_node = nodes.iter().find(|n| n.name == "helper").unwrap();
+
+        let has_caller_to_helper = call_edges
+            .iter()
+            .any(|e| e.from_id == caller_node.id && e.to_id == helper_node.id);
+
+        assert!(
+            has_caller_to_helper,
+            "Should find caller -> helper call edge within same impl"
         );
     }
 
@@ -908,7 +1458,6 @@ fn caller() {
             .filter(|e| e.kind == EdgeKind::Calls)
             .collect();
 
-        // Should find 2 call edges: caller -> foo and caller -> bar
         assert!(
             call_edges.len() >= 2,
             "Should find at least 2 call edges, found {}",

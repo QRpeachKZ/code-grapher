@@ -124,6 +124,15 @@ impl IndexCommand {
         let mut file_contents = Vec::new();
         let mut all_edges = Vec::new();
 
+        // Group files by extension for batch processing per parser
+        let mut files_by_ext: HashMap<String, Vec<&PathBuf>> = HashMap::new();
+        for file_path in &files_to_index {
+            if let Some(ext) = ParserFactory::get_extension(file_path) {
+                files_by_ext.entry(ext).or_default().push(file_path);
+            }
+        }
+
+        // Parse all files first (without extracting edges)
         for file_path in &files_to_index {
             info!("Parsing: {}", file_path.display());
 
@@ -138,11 +147,6 @@ impl IndexCommand {
                                 info!("  Found {} nodes", nodes.len());
                                 file_contents.push((file_path.clone(), content.clone()));
                                 all_nodes.extend(nodes);
-
-                                // Extract edges for this file's nodes
-                                if let Ok(edges) = parser.extract_edges(&all_nodes, &file_contents) {
-                                    all_edges.extend(edges);
-                                }
                             }
                             Err(e) => {
                                 warn!("Failed to parse {}: {}", file_path.display(), e);
@@ -152,6 +156,16 @@ impl IndexCommand {
                     Err(e) => {
                         warn!("No parser for {}: {}", file_path.display(), e);
                     }
+                }
+            }
+        }
+
+        // Extract edges ONCE after all nodes are collected (per parser type)
+        info!("Extracting edges...");
+        for (ext, _) in &files_by_ext {
+            if let Ok(parser) = ParserFactory::create_parser(ext) {
+                if let Ok(edges) = parser.extract_edges(&all_nodes, &file_contents) {
+                    all_edges.extend(edges);
                 }
             }
         }
