@@ -1,12 +1,16 @@
-use code_grapher_core::{Embedder, NodeKind, Result, Direction, ProjectRegistry, DependencyInfo, UsageType};
-use code_grapher_retriever::{GraphEnhancedRetriever, ResultRanker};
+use code_grapher_core::{
+    DependencyInfo, Direction, Embedder, NodeKind, ProjectRegistry, Result, UsageType,
+};
+use code_grapher_retriever::GraphEnhancedRetriever;
+use regex::Regex;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use regex::Regex;
+use uuid::Uuid;
 
-use crate::protocol::{ToolDefinition, ToolResult};
 use crate::project_manager::ProjectManager;
+use crate::protocol::{ToolDefinition, ToolResult};
+use crate::search_formatter::{SearchFormatter, SearchParams};
 
 pub struct ToolRegistry {
     embedder: Arc<dyn Embedder>,
@@ -76,7 +80,18 @@ impl ToolRegistry {
     fn search_code_tool(&self) -> ToolDefinition {
         ToolDefinition {
             name: "search_code".to_string(),
-            description: "Search for code snippets semantically similar to the query".to_string(),
+            description: r#"Semantic search across the codebase.
+
+Returns symbols (functions, classes, methods) matching the query.
+Use detail levels to control response size:
+- "minimal": names + signatures only (~50 tokens/result) - best for discovery
+- "summary": adds docstrings + preview (~150 tokens/result) - default
+- "full": complete source code (~400 tokens/result) - for detailed analysis
+
+Workflow:
+1. search_code(query, detail="minimal") - find relevant symbols
+2. get_definition(node_id) - get full source for specific symbols"#
+                .to_string(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -86,13 +101,40 @@ impl ToolRegistry {
                     },
                     "k": {
                         "type": "integer",
-                        "description": "Number of results to return (default: 5, max: 20)",
-                        "default": 5
+                        "description": "Number of results to return (default: 10, max: 50)",
+                        "default": 10,
+                        "minimum": 1,
+                        "maximum": 50
                     },
-                    "filter_kind": {
+                    "detail": {
                         "type": "string",
-                        "enum": ["module", "class", "function", "method"],
-                        "description": "Filter results by node type"
+                        "enum": ["minimal", "summary", "full"],
+                        "default": "summary",
+                        "description": "Response detail level. minimal: ~50 tokens/result, summary: ~150, full: ~400"
+                    },
+                    "max_source_lines": {
+                        "type": "integer",
+                        "default": 30,
+                        "minimum": 5,
+                        "maximum": 200,
+                        "description": "Max lines of source per result (only for detail=full)"
+                    },
+                    "max_tokens": {
+                        "type": "integer",
+                        "default": 4000,
+                        "minimum": 500,
+                        "maximum": 20000,
+                        "description": "Approximate max tokens in response"
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": ["all", "function", "class", "method", "module", "documentation"],
+                        "default": "all",
+                        "description": "Filter by symbol type"
+                    },
+                    "file_pattern": {
+                        "type": "string",
+                        "description": "Filter by file path (glob pattern, e.g., 'src/api/*.py')"
                     }
                 },
                 "required": ["query"]
@@ -103,13 +145,28 @@ impl ToolRegistry {
     fn get_definition_tool(&self) -> ToolDefinition {
         ToolDefinition {
             name: "get_definition".to_string(),
-            description: "Get the complete source code definition of a symbol (function, class, method)".to_string(),
+            description: r#"Get the full source code of a symbol.
+
+Accepts either:
+- Symbol name (e.g., "process_order")
+- Qualified name (e.g., "api.handlers.process_order")
+- node_id from search_code results (UUID format)
+
+Use this after search_code(detail="minimal") to get full source for specific symbols."#
+                .to_string(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "symbol": {
                         "type": "string",
-                        "description": "Symbol name or qualified name (e.g., 'MyClass' or 'mypackage.module.MyClass')"
+                        "description": "Symbol name, qualified name, or node_id (UUID from search results)"
+                    },
+                    "context_lines": {
+                        "type": "integer",
+                        "default": 0,
+                        "minimum": 0,
+                        "maximum": 50,
+                        "description": "Include N lines before/after the definition for context"
                     }
                 },
                 "required": ["symbol"]
@@ -367,17 +424,19 @@ impl ToolRegistry {
     }
 
     async fn search_code(&self, params: Value) -> Result<ToolResult> {
-        let query = params["query"]
-            .as_str()
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::McpError("Missing query parameter".to_string())
-            })?;
+        let search_params = SearchParams::from_json(&params);
 
-        let k = params["k"].as_u64().unwrap_or(5) as usize;
-        let filter_kind = params["filter_kind"].as_str();
+        if search_params.query.is_empty() {
+            return Err(code_grapher_core::CodeGrapherError::McpError(
+                "Missing query parameter".to_string(),
+            ));
+        }
 
         // Get current project from ProjectManager
-        let loaded_project = self.project_manager.get_current_loaded().await
+        let loaded_project = self
+            .project_manager
+            .get_current_loaded()
+            .await
             .map_err(|_| code_grapher_core::CodeGrapherError::NoProjectSelected)?;
 
         let vector_store = loaded_project.vector_store.read().await;
@@ -389,66 +448,67 @@ impl ToolRegistry {
             &*graph_store,
         );
 
-        let mut results = retriever.retrieve(query, k).await?;
+        // Get more results than requested for filtering
+        let fetch_k = search_params.k * 2;
+        let results = retriever.retrieve(&search_params.query, fetch_k).await?;
 
-        // Apply filter if specified
-        if let Some(kind) = filter_kind {
-            results = ResultRanker::filter_by_kind(&results, kind);
-        }
+        // Format results with the new formatter (handles filtering, budget, etc.)
+        let response = SearchFormatter::format_results(&results, &search_params);
 
-        // Format results
-        let mut output = format!("🔍 Searching in project: {}\n", loaded_project.info.name);
-        output.push_str(&format!("Found {} results for \"{}\":\n\n", results.len(), query));
-
-        for (i, result) in results.iter().enumerate() {
-            output.push_str(&format!(
-                "{}. {} ({}) - {}:{}\n",
-                i + 1,
-                result.node.qualified_name,
-                result.node.kind.as_str(),
-                result.node.file_path.display(),
-                result.node.span.start_line
-            ));
-            output.push_str(&format!("   Score: {:.3}\n", result.score));
-
-            // Detect language from file extension
-            let lang = detect_language_from_path(&result.node.file_path);
-
-            output.push_str(&format!("   ```{}\n", lang));
-            output.push_str(&format!("   {}\n", result.node.source_code.replace('\n', "\n   ")));
-            output.push_str("   ```\n\n");
-        }
+        // Convert to human-readable text output
+        let output = response.to_text(&loaded_project.info.name, &search_params.query);
 
         Ok(ToolResult::success(output))
     }
 
     async fn get_definition(&self, params: Value) -> Result<ToolResult> {
-        let symbol = params["symbol"]
-            .as_str()
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
-            })?;
+        let symbol = params["symbol"].as_str().ok_or_else(|| {
+            code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
+        })?;
+
+        let context_lines = params["context_lines"].as_u64().unwrap_or(0) as usize;
+        let context_lines = context_lines.min(50); // Cap at 50 lines
 
         // Get current project from ProjectManager
-        let loaded_project = self.project_manager.get_current_loaded().await
+        let loaded_project = self
+            .project_manager
+            .get_current_loaded()
+            .await
             .map_err(|_| code_grapher_core::CodeGrapherError::NoProjectSelected)?;
 
         let graph_store = loaded_project.graph_store.read().await;
-
-        // Find node by name or qualified name
         let all_nodes = graph_store.all_nodes();
-        let node = all_nodes
-            .iter()
-            .find(|n| n.name == symbol || n.qualified_name == symbol)
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::SymbolNotFound {
-                    symbol: symbol.to_string(),
-                }
-            })?;
 
-        let mut output = format!("📖 Definition of {} (in project: {})\n\n", node.qualified_name, loaded_project.info.name);
-        output.push_str(&format!("File: {}:{}\n", node.file_path.display(), node.span.start_line));
-        output.push_str(&format!("Type: {}\n\n", node.kind.as_str()));
+        // Try parsing as UUID (node_id) first
+        let node = if let Ok(uuid) = Uuid::parse_str(symbol) {
+            all_nodes.iter().find(|n| n.id == uuid)
+        } else {
+            // Fall back to name/qualified name search
+            all_nodes
+                .iter()
+                .find(|n| n.name == symbol || n.qualified_name == symbol)
+        };
+
+        let node = node.ok_or_else(|| code_grapher_core::CodeGrapherError::SymbolNotFound {
+            symbol: symbol.to_string(),
+        })?;
+
+        let mut output = format!(
+            "📖 Definition of {} (in project: {})\n\n",
+            node.qualified_name, loaded_project.info.name
+        );
+        output.push_str(&format!("ID: {}\n", node.id));
+        output.push_str(&format!(
+            "File: {}:{}-{}\n",
+            node.file_path.display(),
+            node.span.start_line,
+            node.span.end_line
+        ));
+        output.push_str(&format!("Type: {}\n", node.kind.as_str()));
+        output.push_str(&format!(
+            "Signature: {}\n\n",
+            SearchFormatter::extract_signature(node)
+        ));
 
         if let Some(ref docstring) = node.docstring {
             output.push_str(&format!("Docstring:\n{}\n\n", docstring));
@@ -457,11 +517,52 @@ impl ToolRegistry {
         // Detect language
         let lang = detect_language_from_path(&node.file_path);
 
+        // If context_lines > 0, try to add surrounding context
+        let source_with_context = if context_lines > 0 {
+            Self::get_source_with_context(node, context_lines)
+        } else {
+            node.source_code.clone()
+        };
+
         output.push_str(&format!("Source:\n```{}\n", lang));
-        output.push_str(&node.source_code);
+        output.push_str(&source_with_context);
         output.push_str("\n```\n");
 
         Ok(ToolResult::success(output))
+    }
+
+    /// Get source code with surrounding context lines.
+    fn get_source_with_context(node: &code_grapher_core::CodeNode, context_lines: usize) -> String {
+        // Try to read the file and extract context
+        if let Ok(file_content) = std::fs::read_to_string(&node.file_path) {
+            let lines: Vec<&str> = file_content.lines().collect();
+            let start = node.span.start_line.saturating_sub(context_lines + 1);
+            let end = (node.span.end_line + context_lines).min(lines.len());
+
+            let mut result = String::new();
+            if start < node.span.start_line.saturating_sub(1) {
+                result.push_str(&format!("// ... context from line {} ...\n", start + 1));
+            }
+
+            for (i, line) in lines[start..end].iter().enumerate() {
+                let line_num = start + i + 1;
+                let prefix = if line_num >= node.span.start_line && line_num <= node.span.end_line {
+                    "  "
+                } else {
+                    "│ "
+                };
+                result.push_str(&format!("{:4}{}{}\n", line_num, prefix, line));
+            }
+
+            if end < lines.len() {
+                result.push_str(&format!("// ... {} more lines ...\n", lines.len() - end));
+            }
+
+            result
+        } else {
+            // Fall back to just the node's source code
+            node.source_code.clone()
+        }
     }
 
     async fn get_callers(&self, params: Value) -> Result<ToolResult> {
