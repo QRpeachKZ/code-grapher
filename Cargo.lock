@@ -1446,6 +1446,7 @@ dependencies = [
  "code-grapher-core",
  "directories",
  "hf-hub",
+ "serde",
  "serde_json",
  "thiserror 1.0.69",
  "tokenizers",

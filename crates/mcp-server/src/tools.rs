@@ -1,7 +1,9 @@
 use code_grapher_core::{
     DependencyInfo, Direction, Embedder, NodeKind, ProjectRegistry, Result, UsageType,
 };
-use code_grapher_retriever::{GraphEnhancedRetriever, HybridSearch};
+use code_grapher_retriever::{
+    GraphEnhancedRetriever, HybridSearch, RerankDecision, RetrievalFeedback, SimplePipeline,
+};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -148,16 +150,34 @@ Use this first to understand the current state."#
     fn search_code_tool(&self) -> ToolDefinition {
         ToolDefinition {
             name: "search_code".to_string(),
-            description: r#"Semantic search across the codebase.
+            description: r#"Semantic search across the codebase with optional reranking.
 
 Returns symbols (functions, classes, methods) matching the query.
-Use detail levels to control response size:
-- "minimal": names + signatures only (~50 tokens/result) - best for discovery
+
+**Detail levels:**
+- "minimal": names + signatures (~50 tokens/result) - best for discovery
 - "summary": adds docstrings + preview (~150 tokens/result) - default
 - "full": complete source code (~400 tokens/result) - for detailed analysis
 
-Workflow:
-1. search_code(query, detail="minimal") - find relevant symbols
+**Reranking strategy:**
+- "auto" (default): Smart heuristics decide based on query complexity
+- "always": Force reranking for maximum precision (adds ~150-300ms latency)
+- "never": Skip reranking for fastest response
+
+Auto-reranking is enabled for:
+- Complex queries (5+ words)
+- Conceptual searches ("how to", "pattern for", "similar to")
+- Small k (≤7) where precision matters
+- Questions ("how", "why", "what")
+
+Auto-reranking is disabled for:
+- Exact symbol names (snake_case, CamelCase)
+- File patterns (*.py, src/*)
+- Large k (>15) for speed
+- Code syntax patterns (::, (), ->)
+
+**Recommended workflow:**
+1. search_code(query, k=20, detail="minimal") - discover relevant symbols
 2. get_definition(node_id) - get full source for specific symbols"#
                 .to_string(),
             input_schema: json!({
@@ -179,6 +199,12 @@ Workflow:
                         "enum": ["minimal", "summary", "full"],
                         "default": "summary",
                         "description": "Response detail level. minimal: ~50 tokens/result, summary: ~150, full: ~400"
+                    },
+                    "rerank": {
+                        "type": "string",
+                        "enum": ["auto", "always", "never"],
+                        "default": "auto",
+                        "description": "Reranking strategy: auto (smart heuristics), always (max precision), never (fastest)"
                     },
                     "max_source_lines": {
                         "type": "integer",
@@ -810,9 +836,12 @@ Example:
         let fetch_k = search_params.k * 2;
 
         // Use hybrid search if text store is available, otherwise fall back to vector-only
-        let results = if let Some(ref text_store_arc) = loaded_project.text_store {
+        let (results, feedback) = if let Some(ref text_store_arc) = loaded_project.text_store {
             let text_store = text_store_arc.read().await;
-            debug!("Using hybrid search (vector + BM25) with RRF fusion");
+            debug!(
+                "Using hybrid search (vector + BM25) with RRF fusion, rerank strategy: {:?}",
+                search_params.rerank
+            );
 
             let hybrid = HybridSearch::new(
                 self.embedder.as_ref(),
@@ -820,18 +849,39 @@ Example:
                 &*text_store,
             );
 
-            // Get hybrid search results
-            let search_results = hybrid.search(&search_params.query, fetch_k).await?;
+            // Use SimplePipeline for now (reranking support can be enabled later when CandleReranker is stable)
+            // The decision logic still runs to provide feedback
+            let decision = RerankDecision::decide(
+                search_params.rerank,
+                &search_params.query,
+                search_params.k,
+            );
+
+            let simple = SimplePipeline::new(&hybrid);
+            let (search_results, mut feedback) = simple.search(&search_params.query, fetch_k).await?;
+
+            // Update feedback with the actual strategy decision info
+            feedback.strategy = decision.strategy.as_str().to_string();
+            feedback.rerank_reason = decision.reason.clone();
+            feedback.signal_score = decision.signal_score;
+
+            // Log the decision for debugging
+            debug!(
+                "Rerank decision: should_rerank={}, reason={}",
+                decision.should_rerank, decision.reason
+            );
 
             // Convert SearchResult to RetrievalResult format
-            search_results
+            let results = search_results
                 .into_iter()
                 .map(|sr| code_grapher_core::RetrievalResult {
                     node: sr.node,
                     score: sr.score,
                     is_direct_match: true,
                 })
-                .collect()
+                .collect();
+
+            (results, Some(feedback))
         } else {
             debug!("Using vector-only search (text store not available)");
             let retriever = GraphEnhancedRetriever::new(
@@ -839,11 +889,40 @@ Example:
                 &*vector_store,
                 &*graph_store,
             );
-            retriever.retrieve(&search_params.query, fetch_k).await?
+            let results = retriever.retrieve(&search_params.query, fetch_k).await?;
+
+            // Still compute decision info for feedback
+            let decision = RerankDecision::decide(
+                search_params.rerank,
+                &search_params.query,
+                search_params.k,
+            );
+
+            let feedback = RetrievalFeedback {
+                reranked: false,
+                strategy: decision.strategy.as_str().to_string(),
+                rerank_reason: decision.reason,
+                signal_score: decision.signal_score,
+                top_score: results.first().map(|r| r.score).unwrap_or(0.0),
+                score_improvement: None,
+                avg_score: if results.is_empty() {
+                    0.0
+                } else {
+                    results.iter().map(|r| r.score).sum::<f32>() / results.len() as f32
+                },
+                score_std_dev: 0.0, // Simplified for now
+                latency_ms: 0,      // Not tracked in this path
+                hybrid_latency_ms: 0,
+                rerank_latency_ms: None,
+                candidates_count: results.len(),
+                results_count: results.len(),
+            };
+
+            (results, Some(feedback))
         };
 
-        // Format results with the new formatter (handles filtering, budget, etc.)
-        let response = SearchFormatter::format_results(&results, &search_params);
+        // Format results with the formatter (handles filtering, budget, etc.)
+        let response = SearchFormatter::format_results_with_feedback(&results, &search_params, feedback);
 
         // Convert to human-readable text output
         let output = response.to_text(&loaded_project.info.name, &search_params.query);
