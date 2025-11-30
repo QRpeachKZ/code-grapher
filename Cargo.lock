@@ -1338,6 +1338,7 @@ dependencies = [
  "directories",
  "figment",
  "glob",
+ "indicatif",
  "serde",
  "serde_json",
  "sha2",

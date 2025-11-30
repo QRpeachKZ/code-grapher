@@ -81,6 +81,9 @@ candle-nn = "0.9"
 candle-transformers = "0.9"
 hf-hub = "0.3.2"
 
+# Progress bars
+indicatif = "0.17"
+
 # Utilities
 walkdir = "2.4"
 sha2 = "0.10"

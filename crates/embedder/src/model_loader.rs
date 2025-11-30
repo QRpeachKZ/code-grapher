@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use hf_hub::{api::sync::Api, Repo, RepoType};
 use std::path::{Path, PathBuf};
-use tracing::{info, debug};
+use tracing::debug;
 
 /// Configuration for embedding models
 #[derive(Debug, Clone)]
@@ -60,7 +60,7 @@ impl EmbeddingModelLoader {
     ///
     /// Returns paths to: (model_file, tokenizer_file, config_file)
     pub fn download(&self, config: &EmbeddingModelConfig) -> Result<(PathBuf, PathBuf, PathBuf)> {
-        info!("Loading embedding model: {}", config.repo_id);
+        debug!("Loading embedding model: {}", config.repo_id);
         debug!("Model file: {}", config.model_file);
 
         let repo = self.api.repo(Repo::new(
@@ -69,13 +69,13 @@ impl EmbeddingModelLoader {
         ));
 
         // Download model file
-        info!("Downloading model file: {}", config.model_file);
+        debug!("Downloading model file: {}", config.model_file);
         let model_path = repo
             .get(&config.model_file)
             .with_context(|| format!("Failed to download model file: {}", config.model_file))?;
 
         // Download tokenizer (with retry logic for potential hf-hub issues)
-        info!("Downloading tokenizer: {}", config.tokenizer_file);
+        debug!("Downloading tokenizer: {}", config.tokenizer_file);
         let tokenizer_path = match repo.get(&config.tokenizer_file) {
             Ok(path) => path,
             Err(e) => {
@@ -94,7 +94,7 @@ impl EmbeddingModelLoader {
                         for entry in entries.filter_map(|e| e.ok()) {
                             let f = entry.path().join(&config.tokenizer_file);
                             if f.exists() {
-                                info!("Found tokenizer in cache: {:?}", f);
+                                debug!("Found tokenizer in cache: {:?}", f);
                                 cached_file = Some(f);
                                 break;
                             }
@@ -115,7 +115,7 @@ impl EmbeddingModelLoader {
                     }
 
                     let url = format!("https://huggingface.co/{}/resolve/main/{}", config.repo_id, config.tokenizer_file);
-                    info!("Attempting fallback download via curl: {}", url);
+                    debug!("Attempting fallback download via curl: {}", url);
 
                     let status = std::process::Command::new("curl")
                         .arg("-L")
@@ -127,7 +127,7 @@ impl EmbeddingModelLoader {
 
                     if let Ok(status) = status {
                         if status.success() && fallback_path.exists() {
-                            info!("Fallback download successful: {:?}", fallback_path);
+                            debug!("Fallback download successful: {:?}", fallback_path);
                             fallback_path
                         } else {
                             return Err(anyhow::anyhow!("Failed to download tokenizer: {} - {}", config.tokenizer_file, e));
@@ -140,7 +140,7 @@ impl EmbeddingModelLoader {
         };
 
         // Download config
-        info!("Downloading config: {}", config.config_file);
+        debug!("Downloading config: {}", config.config_file);
         let config_path = match repo.get(&config.config_file) {
             Ok(path) => path,
             Err(e) => {
@@ -155,7 +155,7 @@ impl EmbeddingModelLoader {
                 }
 
                 let url = format!("https://huggingface.co/{}/resolve/main/{}", config.repo_id, config.config_file);
-                info!("Attempting fallback download via curl: {}", url);
+                debug!("Attempting fallback download via curl: {}", url);
 
                 let status = std::process::Command::new("curl")
                     .arg("-L")
@@ -167,7 +167,7 @@ impl EmbeddingModelLoader {
 
                 if let Ok(status) = status {
                     if status.success() && fallback_path.exists() {
-                        info!("Fallback download successful: {:?}", fallback_path);
+                        debug!("Fallback download successful: {:?}", fallback_path);
                         fallback_path
                     } else {
                          return Err(anyhow::anyhow!("Failed to download config: {} - {}", config.config_file, e));
@@ -178,7 +178,7 @@ impl EmbeddingModelLoader {
             }
         };
 
-        info!("Model files loaded successfully");
+        debug!("Model files loaded successfully");
 
         Ok((model_path, tokenizer_path, config_path))
 

@@ -9,7 +9,7 @@ use ort::session::{Session, builder::GraphOptimizationLevel};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tokenizers::Tokenizer;
-use tracing::{info, debug};
+use tracing::debug;
 
 use crate::profiles::EmbedderConfig;
 
@@ -32,9 +32,9 @@ impl OnnxEmbedder {
         tokenizer_path: &Path,
         config: EmbedderConfig,
     ) -> Result<Self> {
-        info!("Initializing ONNX embedder: {}", config.model_id);
-        info!("Model path: {:?}", model_path);
-        info!("Tokenizer path: {:?}", tokenizer_path);
+        debug!("Initializing ONNX embedder: {}", config.model_id);
+        debug!("Model path: {:?}", model_path);
+        debug!("Tokenizer path: {:?}", tokenizer_path);
 
         // Load tokenizer
         let tokenizer = Tokenizer::from_file(tokenizer_path).map_err(|e| {
@@ -44,7 +44,7 @@ impl OnnxEmbedder {
         // Initialize ONNX Runtime session with hardware optimization
         let session = Self::create_session(model_path)?;
 
-        info!("Embedder initialized successfully ({} dims)", config.dimensions);
+        debug!("Embedder initialized successfully ({} dims)", config.dimensions);
 
         Ok(Self {
             session: Arc::new(Mutex::new(session)),
@@ -56,7 +56,7 @@ impl OnnxEmbedder {
     /// Create ONNX Runtime session with optimal execution provider
     #[cfg(target_os = "macos")]
     fn create_session(model_path: &Path) -> Result<Session> {
-        info!("Attempting to initialize CoreML execution provider");
+        debug!("Attempting to initialize CoreML execution provider");
 
         // Try CoreML first (Apple Silicon Neural Engine)
         let session_result = Session::builder()
@@ -67,7 +67,7 @@ impl OnnxEmbedder {
 
         match session_result {
             Ok(session) => {
-                info!("Using default execution provider (CPU)");
+                debug!("Using default execution provider (CPU)");
                 Ok(session)
             }
             Err(e) => {
@@ -79,7 +79,7 @@ impl OnnxEmbedder {
     /// Create session for non-macOS platforms
     #[cfg(not(target_os = "macos"))]
     fn create_session(model_path: &Path) -> Result<Session> {
-        info!("Using CPU execution provider");
+        debug!("Using CPU execution provider");
         Session::builder()
             .map_err(|e| CodeGrapherError::EmbeddingError(format!("Failed to create session builder: {}", e)))?
             .with_optimization_level(GraphOptimizationLevel::Level3)

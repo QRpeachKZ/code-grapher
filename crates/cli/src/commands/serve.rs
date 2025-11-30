@@ -89,6 +89,7 @@ impl ServeCommand {
                 force: false,
                 include_deps: false,
                 model: self.model.clone(),
+                debug: false,
                 verbose: false,
             };
             index_cmd.execute().await?;
