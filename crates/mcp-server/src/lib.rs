@@ -1,4 +1,5 @@
 pub mod call_graph;
+pub mod dead_code;
 pub mod detail_level;
 pub mod project_manager;
 pub mod protocol;

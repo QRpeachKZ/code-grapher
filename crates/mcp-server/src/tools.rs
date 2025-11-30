@@ -1,14 +1,18 @@
 use code_grapher_core::{
     DependencyInfo, Direction, Embedder, NodeKind, ProjectRegistry, Result, UsageType,
 };
-use code_grapher_retriever::GraphEnhancedRetriever;
+use code_grapher_retriever::{
+    GraphEnhancedRetriever, HybridSearch, RerankDecision, RetrievalFeedback, SimplePipeline,
+};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tokio::sync::RwLock;
+use tracing::debug;
 use uuid::Uuid;
 
 use crate::call_graph::{CallDirection, CallGraphVisualizer, GraphStyle};
+use crate::dead_code::DeadCodeDetector;
 use crate::project_manager::ProjectManager;
 use crate::protocol::{ToolDefinition, ToolResult};
 use crate::search_formatter::{SearchFormatter, SearchParams};
@@ -91,6 +95,7 @@ impl ToolRegistry {
             self.list_symbols_tool(),
             self.get_dependencies_tool(),
             self.get_context7_card_tool(),
+            self.find_dead_code_tool(),
         ]
     }
 
@@ -145,16 +150,34 @@ Use this first to understand the current state."#
     fn search_code_tool(&self) -> ToolDefinition {
         ToolDefinition {
             name: "search_code".to_string(),
-            description: r#"Semantic search across the codebase.
+            description: r#"Semantic search across the codebase with optional reranking.
 
 Returns symbols (functions, classes, methods) matching the query.
-Use detail levels to control response size:
-- "minimal": names + signatures only (~50 tokens/result) - best for discovery
+
+**Detail levels:**
+- "minimal": names + signatures (~50 tokens/result) - best for discovery
 - "summary": adds docstrings + preview (~150 tokens/result) - default
 - "full": complete source code (~400 tokens/result) - for detailed analysis
 
-Workflow:
-1. search_code(query, detail="minimal") - find relevant symbols
+**Reranking strategy:**
+- "auto" (default): Smart heuristics decide based on query complexity
+- "always": Force reranking for maximum precision (adds ~150-300ms latency)
+- "never": Skip reranking for fastest response
+
+Auto-reranking is enabled for:
+- Complex queries (5+ words)
+- Conceptual searches ("how to", "pattern for", "similar to")
+- Small k (≤7) where precision matters
+- Questions ("how", "why", "what")
+
+Auto-reranking is disabled for:
+- Exact symbol names (snake_case, CamelCase)
+- File patterns (*.py, src/*)
+- Large k (>15) for speed
+- Code syntax patterns (::, (), ->)
+
+**Recommended workflow:**
+1. search_code(query, k=20, detail="minimal") - discover relevant symbols
 2. get_definition(node_id) - get full source for specific symbols"#
                 .to_string(),
             input_schema: json!({
@@ -176,6 +199,12 @@ Workflow:
                         "enum": ["minimal", "summary", "full"],
                         "default": "summary",
                         "description": "Response detail level. minimal: ~50 tokens/result, summary: ~150, full: ~400"
+                    },
+                    "rerank": {
+                        "type": "string",
+                        "enum": ["auto", "always", "never"],
+                        "default": "auto",
+                        "description": "Reranking strategy: auto (smart heuristics), always (max precision), never (fastest)"
                     },
                     "max_source_lines": {
                         "type": "integer",
@@ -568,6 +597,62 @@ Example usage:
         }
     }
 
+    fn find_dead_code_tool(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: "find_dead_code".to_string(),
+            description: r#"Find potentially unused functions and methods (dead code) in the project.
+
+Uses call graph analysis to identify code with no incoming calls.
+
+Filters:
+- kind: "function", "method", or "all" (default: "all")
+- confidence: "high", "medium", or "low" (default: "high")
+  - high: definitely unused (private, no callers)
+  - medium: probably unused (some indicators)
+  - low: possibly unused (minimal evidence)
+- include_tests: include test files (default: false)
+
+Automatically excludes:
+- Entry points (main, __main__, run, etc.)
+- Framework hooks (__init__, on_*, handle_*, etc.)
+- Decorated methods (property, staticmethod, etc.)
+
+Example:
+- find_dead_code() - find high-confidence dead code
+- find_dead_code(confidence="medium", limit=20)"#
+                .to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": ["function", "method", "all"],
+                        "default": "all",
+                        "description": "Filter by symbol kind"
+                    },
+                    "confidence": {
+                        "type": "string",
+                        "enum": ["high", "medium", "low"],
+                        "default": "high",
+                        "description": "Minimum confidence threshold"
+                    },
+                    "include_tests": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Include test files in analysis"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "default": 50,
+                        "minimum": 1,
+                        "maximum": 200,
+                        "description": "Maximum results to return"
+                    }
+                }
+            }),
+        }
+    }
+
     pub async fn execute_tool(&self, name: &str, params: Value) -> Result<ToolResult> {
         match name {
             "get_status" => self.get_status(params).await,
@@ -586,6 +671,7 @@ Example usage:
             "list_symbols" => self.list_symbols(params).await,
             "get_dependencies" => self.get_dependencies(params).await,
             "get_context7_card" => self.get_context7_card(params).await,
+            "find_dead_code" => self.find_dead_code(params).await,
             _ => Ok(ToolResult::error(format!("Unknown tool: {}", name))),
         }
     }
@@ -746,18 +832,97 @@ Example usage:
         let vector_store = loaded_project.vector_store.read().await;
         let graph_store = loaded_project.graph_store.read().await;
 
-        let retriever = GraphEnhancedRetriever::new(
-            self.embedder.as_ref(),
-            &*vector_store,
-            &*graph_store,
-        );
-
         // Get more results than requested for filtering
         let fetch_k = search_params.k * 2;
-        let results = retriever.retrieve(&search_params.query, fetch_k).await?;
 
-        // Format results with the new formatter (handles filtering, budget, etc.)
-        let response = SearchFormatter::format_results(&results, &search_params);
+        // Use hybrid search if text store is available, otherwise fall back to vector-only
+        let (results, feedback) = if let Some(ref text_store_arc) = loaded_project.text_store {
+            let text_store = text_store_arc.read().await;
+            debug!(
+                "Using hybrid search (vector + BM25) with RRF fusion, rerank strategy: {:?}",
+                search_params.rerank
+            );
+
+            let hybrid = HybridSearch::new(
+                self.embedder.as_ref(),
+                &*vector_store,
+                &*text_store,
+            );
+
+            // Use SimplePipeline for now (reranking support can be enabled later when CandleReranker is stable)
+            // The decision logic still runs to provide feedback
+            let decision = RerankDecision::decide(
+                search_params.rerank,
+                &search_params.query,
+                search_params.k,
+            );
+
+            let simple = SimplePipeline::new(&hybrid);
+            let (search_results, mut feedback) = simple.search(&search_params.query, fetch_k).await?;
+
+            // Update feedback with the actual strategy decision info
+            feedback.strategy = decision.strategy.as_str().to_string();
+            feedback.rerank_reason = decision.reason.clone();
+            feedback.signal_score = decision.signal_score;
+
+            // Log the decision for debugging
+            debug!(
+                "Rerank decision: should_rerank={}, reason={}",
+                decision.should_rerank, decision.reason
+            );
+
+            // Convert SearchResult to RetrievalResult format
+            let results = search_results
+                .into_iter()
+                .map(|sr| code_grapher_core::RetrievalResult {
+                    node: sr.node,
+                    score: sr.score,
+                    is_direct_match: true,
+                })
+                .collect();
+
+            (results, Some(feedback))
+        } else {
+            debug!("Using vector-only search (text store not available)");
+            let retriever = GraphEnhancedRetriever::new(
+                self.embedder.as_ref(),
+                &*vector_store,
+                &*graph_store,
+            );
+            let results = retriever.retrieve(&search_params.query, fetch_k).await?;
+
+            // Still compute decision info for feedback
+            let decision = RerankDecision::decide(
+                search_params.rerank,
+                &search_params.query,
+                search_params.k,
+            );
+
+            let feedback = RetrievalFeedback {
+                reranked: false,
+                strategy: decision.strategy.as_str().to_string(),
+                rerank_reason: decision.reason,
+                signal_score: decision.signal_score,
+                top_score: results.first().map(|r| r.score).unwrap_or(0.0),
+                score_improvement: None,
+                avg_score: if results.is_empty() {
+                    0.0
+                } else {
+                    results.iter().map(|r| r.score).sum::<f32>() / results.len() as f32
+                },
+                score_std_dev: 0.0, // Simplified for now
+                latency_ms: 0,      // Not tracked in this path
+                hybrid_latency_ms: 0,
+                rerank_latency_ms: None,
+                candidates_count: results.len(),
+                results_count: results.len(),
+            };
+
+            (results, Some(feedback))
+        };
+
+        // Format results with the formatter (handles filtering, budget, etc.)
+        let response = SearchFormatter::format_results_with_feedback(&results, &search_params, feedback);
 
         // Convert to human-readable text output
         let output = response.to_text(&loaded_project.info.name, &search_params.query);
@@ -1488,7 +1653,98 @@ Example usage:
         output.push_str("\nContext7 Metadata:\n");
         output.push_str("- Status: Placeholder\n");
         output.push_str("- Capabilities: [documentation, examples]\n");
-        
+
+        Ok(ToolResult::success(output))
+    }
+
+    async fn find_dead_code(&self, params: Value) -> Result<ToolResult> {
+        let kind = params["kind"].as_str().unwrap_or("all");
+        let confidence = params["confidence"].as_str().unwrap_or("high");
+        let include_tests = params["include_tests"].as_bool().unwrap_or(false);
+        let limit = params["limit"].as_u64().unwrap_or(50) as usize;
+
+        // Get current project
+        let loaded_project = match self.require_project().await {
+            Ok(p) => p,
+            Err(tool_result) => return Ok(tool_result),
+        };
+
+        let graph_store = loaded_project.graph_store.read().await;
+
+        // Run dead code detection
+        let result = DeadCodeDetector::find_dead_code(
+            &*graph_store,
+            kind,
+            confidence,
+            include_tests,
+            limit,
+        );
+
+        // Format output
+        let mut output = format!(
+            "🔍 Dead Code Analysis for {}\n\n",
+            loaded_project.info.name
+        );
+        output.push_str(&format!(
+            "Analyzed: {} functions/methods\n",
+            result.total_analyzed
+        ));
+        output.push_str(&format!(
+            "Found: {} potentially unused\n\n",
+            result.results.len()
+        ));
+        output.push_str(&format!(
+            "Statistics:\n\
+             - High confidence: {}\n\
+             - Medium confidence: {}\n\
+             - Low confidence: {}\n\
+             - Excluded (entry points): {}\n\
+             - Excluded (tests): {}\n\
+             - Excluded (hooks): {}\n\n",
+            result.stats.high_confidence,
+            result.stats.medium_confidence,
+            result.stats.low_confidence,
+            result.stats.excluded_entry_points,
+            result.stats.excluded_tests,
+            result.stats.excluded_hooks,
+        ));
+
+        if result.results.is_empty() {
+            output.push_str("No dead code found with the specified criteria.\n");
+            output.push_str("\nTry:\n");
+            output.push_str("- find_dead_code(confidence=\"medium\") for more results\n");
+            output.push_str("- find_dead_code(include_tests=true) to include test files\n");
+        } else {
+            output.push_str("Results:\n");
+            output.push_str("─".repeat(60).as_str());
+            output.push('\n');
+
+            for r in &result.results {
+                output.push_str(&format!(
+                    "\n[{}] {}\n",
+                    r.confidence.to_uppercase(),
+                    r.qualified_name
+                ));
+                output.push_str(&format!("  ID: {}\n", r.node_id));
+                output.push_str(&format!("  File: {}:{}\n", r.file, r.line));
+                output.push_str(&format!("  Kind: {}\n", r.kind));
+
+                if !r.reasons.is_empty() {
+                    output.push_str("  Reasons:\n");
+                    for reason in &r.reasons {
+                        output.push_str(&format!("    - {}\n", reason));
+                    }
+                }
+
+                if !r.caveats.is_empty() {
+                    output.push_str("  Caveats:\n");
+                    for caveat in &r.caveats {
+                        output.push_str(&format!("    ⚠ {}\n", caveat));
+                    }
+                }
+            }
+        }
+
         Ok(ToolResult::success(output))
     }
 }

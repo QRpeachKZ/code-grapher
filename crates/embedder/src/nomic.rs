@@ -5,7 +5,7 @@ use candle_transformers::models::bert::{BertModel, Config as BertConfig};
 use code_grapher_core::{Embedder, Result, CodeGrapherError};
 use std::sync::Arc;
 use tokenizers::Tokenizer;
-use tracing::{info, debug};
+use tracing::debug;
 use serde_json;
 
 use crate::model_loader::{EmbeddingModelConfig, EmbeddingModelLoader};
@@ -38,14 +38,14 @@ impl NomicEmbedder {
 
     /// Create a new embedder with custom batch size
     pub async fn with_batch_size(batch_size: usize) -> Result<Self> {
-        info!("Initializing Nomic CodeRankEmbed embedder");
+        debug!("Initializing Nomic CodeRankEmbed embedder");
 
         // Use CPU for stability as Metal layer-norm implementation is missing in candle v0.8
         // Upgrading candle is blocked by lancedb dependency conflicts.
-        info!("Using CPU device for embedding (Metal disabled due to missing kernels in candle v0.8)");
+        debug!("Using CPU device for embedding (Metal disabled due to missing kernels in candle v0.8)");
         let device = Device::Cpu;
 
-        info!("Using device: {:?}", device);
+        debug!("Using device: {:?}", device);
 
         // Download model files
         let config = EmbeddingModelConfig::nomic_coderank();
@@ -58,7 +58,7 @@ impl NomicEmbedder {
         })?;
 
         // Load tokenizer
-        info!("Loading tokenizer from: {:?}", tokenizer_path);
+        debug!("Loading tokenizer from: {:?}", tokenizer_path);
         let tokenizer = Tokenizer::from_file(tokenizer_path).map_err(|e| {
             CodeGrapherError::EmbeddingError(format!("Failed to load tokenizer: {}", e))
         })?;
@@ -72,11 +72,11 @@ impl NomicEmbedder {
             CodeGrapherError::EmbeddingError(format!("Failed to parse BERT config: {}", e))
         })?;
 
-        info!("Model config: hidden_size={}, num_layers={}",
+        debug!("Model config: hidden_size={}, num_layers={}",
               bert_config.hidden_size, bert_config.num_hidden_layers);
 
         // Load model weights from safetensors
-        info!("Loading model weights from: {:?}", model_path);
+        debug!("Loading model weights from: {:?}", model_path);
         let vb = unsafe {
             VarBuilder::from_mmaped_safetensors(&[model_path], DType::F32, &device)
                 .map_err(|e| {
@@ -88,7 +88,7 @@ impl NomicEmbedder {
             CodeGrapherError::EmbeddingError(format!("Failed to create BERT model: {}", e))
         })?;
 
-        info!("Nomic CodeRankEmbed model loaded successfully");
+        debug!("Nomic CodeRankEmbed model loaded successfully");
 
         let hidden_size = bert_config.hidden_size;
         let max_length = bert_config.max_position_embeddings;

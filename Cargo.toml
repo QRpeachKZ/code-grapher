@@ -48,6 +48,7 @@ clap = { version = "4.4", features = ["derive", "env"] }
 
 # Config
 figment = { version = "0.10", features = ["toml", "env"] }
+toml = "0.8"
 
 # IDs
 uuid = { version = "1.6", features = ["v4", "serde"] }
@@ -80,6 +81,9 @@ candle-core = { version = "0.9", features = ["metal"] }
 candle-nn = "0.9"
 candle-transformers = "0.9"
 hf-hub = "0.3.2"
+
+# Progress bars
+indicatif = "0.17"
 
 # Utilities
 walkdir = "2.4"

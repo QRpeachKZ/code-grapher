@@ -61,8 +61,8 @@ pub struct QueryCommand {
     #[arg(long, default_value = ".")]
     pub project: PathBuf,
 
-    /// Embedding model to use (default: nomic-coderank)
-    #[arg(long, default_value = "nomic-coderank")]
+    /// Embedding model to use (bge-small, bge-base, nomic-coderank)
+    #[arg(long, default_value = "bge-small")]
     pub model: String,
 
     /// Maximum source lines per result (for detail=full)

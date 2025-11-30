@@ -1,10 +1,10 @@
-use code_grapher_core::{ProjectRegistry, ProjectInfo, Result, CodeGrapherError, VectorStore, GraphStore};
-use code_grapher_storage::{LanceDbVectorStore, load_graph};
+use code_grapher_core::{ProjectRegistry, ProjectInfo, Result, CodeGrapherError, VectorStore, GraphStore, TextStore};
+use code_grapher_storage::{LanceDbVectorStore, TantivyTextStore, load_graph};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::SystemTime;
 use tokio::sync::RwLock;
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 /// Represents a project that has been loaded into memory
 #[derive(Clone)]
@@ -12,6 +12,8 @@ pub struct LoadedProject {
     pub info: ProjectInfo,
     pub vector_store: Arc<RwLock<dyn VectorStore>>,
     pub graph_store: Arc<RwLock<dyn GraphStore>>,
+    /// Optional text store for BM25 search (hybrid search)
+    pub text_store: Option<Arc<RwLock<dyn TextStore>>>,
     pub loaded_at: SystemTime,
 }
 
@@ -135,10 +137,29 @@ impl ProjectManager {
             code_grapher_storage::PetGraphStore::new()
         };
 
+        // Load text store (Tantivy) for hybrid search if available
+        let tantivy_dir = project_info.storage_dir.join("tantivy_index");
+        let text_store: Option<Arc<RwLock<dyn TextStore>>> = if tantivy_dir.exists() {
+            match TantivyTextStore::new(&tantivy_dir) {
+                Ok(store) => {
+                    debug!("Loaded Tantivy text store for hybrid search");
+                    Some(Arc::new(RwLock::new(store)))
+                }
+                Err(e) => {
+                    warn!("Failed to load Tantivy text store (hybrid search disabled): {}", e);
+                    None
+                }
+            }
+        } else {
+            debug!("Tantivy index not found (hybrid search disabled)");
+            None
+        };
+
         let loaded_project = LoadedProject {
             info: project_info.clone(),
             vector_store: Arc::new(RwLock::new(vector_store)),
             graph_store: Arc::new(RwLock::new(graph_store)),
+            text_store,
             loaded_at: SystemTime::now(),
         };
 

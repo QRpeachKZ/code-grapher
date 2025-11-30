@@ -4,6 +4,7 @@
 //! token budgets to optimize LLM context usage.
 
 use code_grapher_core::{CodeNode, MethodKind, NodeKind, RetrievalResult};
+use code_grapher_retriever::{RetrievalFeedback, RerankStrategy};
 use glob::Pattern;
 
 use crate::detail_level::DetailLevel;
@@ -32,6 +33,9 @@ pub struct SearchParams {
 
     /// Filter by file path pattern (glob).
     pub file_pattern: Option<String>,
+
+    /// Reranking strategy.
+    pub rerank: RerankStrategy,
 }
 
 impl Default for SearchParams {
@@ -44,6 +48,7 @@ impl Default for SearchParams {
             max_tokens: 4000,
             kind: "all".to_string(),
             file_pattern: None,
+            rerank: RerankStrategy::default(),
         }
     }
 }
@@ -81,6 +86,10 @@ impl SearchParams {
             result.file_pattern = Some(pattern.to_string());
         }
 
+        if let Some(rerank) = params["rerank"].as_str() {
+            result.rerank = RerankStrategy::from_str(rerank);
+        }
+
         result.sanitize();
         result
     }
@@ -101,6 +110,15 @@ impl SearchFormatter {
     pub fn format_results(
         results: &[RetrievalResult],
         params: &SearchParams,
+    ) -> SearchResponse {
+        Self::format_results_with_feedback(results, params, None)
+    }
+
+    /// Format search results with optional retrieval feedback.
+    pub fn format_results_with_feedback(
+        results: &[RetrievalResult],
+        params: &SearchParams,
+        feedback: Option<RetrievalFeedback>,
     ) -> SearchResponse {
         // Apply filters
         let filtered: Vec<_> = results
@@ -127,6 +145,7 @@ impl SearchFormatter {
             approx_tokens,
             detail_level: params.detail.as_str().to_string(),
             hint,
+            feedback,
         }
     }
 
@@ -432,6 +451,7 @@ mod tests {
             max_tokens: 4000,
             kind: "all".to_string(),
             file_pattern: None,
+            rerank: RerankStrategy::Auto,
         };
 
         let formatted = SearchFormatter::format_result(&result, &params);
@@ -454,6 +474,7 @@ mod tests {
             max_tokens: 4000,
             kind: "all".to_string(),
             file_pattern: None,
+            rerank: RerankStrategy::Auto,
         };
 
         let formatted = SearchFormatter::format_result(&result, &params);
@@ -478,6 +499,7 @@ mod tests {
             max_tokens: 4000,
             kind: "all".to_string(),
             file_pattern: None,
+            rerank: RerankStrategy::Auto,
         };
 
         let formatted = SearchFormatter::format_result(&result, &params);
@@ -504,6 +526,7 @@ mod tests {
             max_tokens: 2000, // Limited budget
             kind: "all".to_string(),
             file_pattern: None,
+            rerank: RerankStrategy::Auto,
         };
 
         let refs: Vec<&RetrievalResult> = results.iter().collect();

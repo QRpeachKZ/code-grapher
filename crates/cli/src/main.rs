@@ -56,10 +56,21 @@ async fn main() -> Result<()> {
                 .with_ansi(false)
                 .init();
         }
+        Commands::Index(ref cmd) => {
+            // For index command, respect --debug flag
+            let default_level = if cmd.debug || cmd.verbose { "debug" } else { "warn" };
+            let filter = EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new(default_level));
+
+            fmt()
+                .with_env_filter(filter)
+                .with_target(false)
+                .init();
+        }
         _ => {
             // For other commands, use normal logging with colors
             let filter = EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("info"));
+                .unwrap_or_else(|_| EnvFilter::new("warn"));
 
             fmt()
                 .with_env_filter(filter)
@@ -74,12 +85,13 @@ async fn main() -> Result<()> {
         Commands::Query(cmd) => cmd.execute().await,
         Commands::Projects(cmd) => cmd.execute().await,
         Commands::Start { project } => {
-            // First index
+            // First index (use bge-small for best CoreML performance on macOS)
             let index_cmd = IndexCommand {
                 project: project.clone(),
                 force: false,
                 include_deps: false,
-                model: "nomic-coderank".to_string(),
+                model: "bge-small".to_string(),
+                debug: false,
                 verbose: false,
             };
             index_cmd.execute().await?;
@@ -89,7 +101,7 @@ async fn main() -> Result<()> {
                 project,
                 transport: "stdio".to_string(),
                 port: 3000,
-                model: "nomic-coderank".to_string(),
+                model: "bge-small".to_string(),
             };
             serve_cmd.execute().await
         }

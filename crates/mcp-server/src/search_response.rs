@@ -3,6 +3,7 @@
 //! These types provide configurable detail levels to reduce token consumption
 //! in LLM context windows while maintaining usefulness.
 
+use code_grapher_retriever::RetrievalFeedback;
 use serde::Serialize;
 
 /// A single search result with configurable detail.
@@ -77,15 +78,90 @@ pub struct SearchResponse {
 
     /// Hint for getting more detail.
     pub hint: String,
+
+    /// Retrieval feedback with metrics (optional for backwards compatibility).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feedback: Option<RetrievalFeedback>,
 }
 
 impl SearchResponse {
+    /// Generate a hint based on feedback.
+    #[must_use]
+    pub fn generate_feedback_hint(&self) -> Option<String> {
+        let feedback = self.feedback.as_ref()?;
+
+        // No results hint
+        if self.results.is_empty() {
+            return Some(
+                "No results found. Try broader search terms or check spelling.".into(),
+            );
+        }
+
+        // Low scores hint
+        if feedback.top_score < 0.5 {
+            return Some(format!(
+                "Low relevance scores (top: {:.2}). Consider rephrasing your query.",
+                feedback.top_score
+            ));
+        }
+
+        // Reranking improved results significantly
+        if let Some(improvement) = feedback.score_improvement {
+            if improvement > 0.1 {
+                return Some(format!(
+                    "Reranking improved top score by {:.0}%. Results are well-optimized.",
+                    improvement * 100.0
+                ));
+            }
+        }
+
+        // Large k without reranking
+        if !feedback.reranked
+            && self.requested_k > 10
+            && feedback.score_std_dev > 0.15
+        {
+            return Some(
+                "Large result set with varied relevance. Consider using rerank=\"always\" for better precision.".into(),
+            );
+        }
+
+        // Minimal detail hint
+        if self.detail_level == "minimal" && !self.results.is_empty() {
+            return Some("Use get_definition(node_id) for full source code.".into());
+        }
+
+        None
+    }
+
     /// Format the response as human-readable text for MCP tool output.
     pub fn to_text(&self, project_name: &str, query: &str) -> String {
         let mut output = format!(
             "🔍 Searching in project: {}\nFound {} results for \"{}\" (showing {}):\n\n",
             project_name, self.total_found, query, self.returned
         );
+
+        // Add feedback summary if available
+        if let Some(ref feedback) = self.feedback {
+            output.push_str(&format!(
+                "📊 Reranked: {} | Strategy: {} | Latency: {}ms\n",
+                if feedback.reranked { "✓" } else { "✗" },
+                feedback.strategy,
+                feedback.latency_ms
+            ));
+
+            if feedback.reranked {
+                output.push_str(&format!("   Reason: {}\n", feedback.rerank_reason));
+                if let Some(improvement) = feedback.score_improvement {
+                    let symbol = if improvement >= 0.0 { "+" } else { "" };
+                    output.push_str(&format!(
+                        "   Score improvement: {}{:.2}\n",
+                        symbol, improvement
+                    ));
+                }
+            }
+
+            output.push('\n');
+        }
 
         for (i, result) in self.results.iter().enumerate() {
             output.push_str(&format!(
@@ -256,6 +332,7 @@ mod tests {
             approx_tokens: 100,
             detail_level: "summary".to_string(),
             hint: "Use get_definition(node_id) for full source".to_string(),
+            feedback: None,
         };
 
         let text = response.to_text("test-project", "test query");
@@ -264,5 +341,41 @@ mod tests {
         assert!(text.contains("module.test_func"));
         assert!(text.contains("Test function"));
         assert!(text.contains("summary"));
+    }
+
+    #[test]
+    fn test_search_response_with_feedback() {
+        let feedback = RetrievalFeedback {
+            reranked: true,
+            strategy: "auto".to_string(),
+            rerank_reason: "conceptual query".to_string(),
+            signal_score: Some(0.65),
+            top_score: 0.92,
+            score_improvement: Some(0.15),
+            avg_score: 0.78,
+            score_std_dev: 0.08,
+            latency_ms: 245,
+            hybrid_latency_ms: 85,
+            rerank_latency_ms: Some(156),
+            candidates_count: 15,
+            results_count: 5,
+        };
+
+        let response = SearchResponse {
+            results: vec![],
+            total_found: 0,
+            returned: 0,
+            truncated_by_budget: false,
+            requested_k: 10,
+            approx_tokens: 50,
+            detail_level: "summary".to_string(),
+            hint: "No results found".to_string(),
+            feedback: Some(feedback),
+        };
+
+        let text = response.to_text("test-project", "test query");
+        assert!(text.contains("Reranked: ✓"));
+        assert!(text.contains("Strategy: auto"));
+        assert!(text.contains("conceptual query"));
     }
 }
