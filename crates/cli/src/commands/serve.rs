@@ -21,8 +21,8 @@ pub struct ServeCommand {
     #[arg(long, default_value = "3000")]
     pub port: u16,
 
-    /// Embedding model to use (nomic-coderank, bge-small)
-    #[arg(long, default_value = "nomic-coderank")]
+    /// Embedding model to use (bge-small, bge-base, bge-m3, nomic-coderank)
+    #[arg(long, default_value = "bge-small")]
     pub model: String,
 }
 

@@ -85,12 +85,12 @@ async fn main() -> Result<()> {
         Commands::Query(cmd) => cmd.execute().await,
         Commands::Projects(cmd) => cmd.execute().await,
         Commands::Start { project } => {
-            // First index
+            // First index (use bge-small for best CoreML performance on macOS)
             let index_cmd = IndexCommand {
                 project: project.clone(),
                 force: false,
                 include_deps: false,
-                model: "nomic-coderank".to_string(),
+                model: "bge-small".to_string(),
                 debug: false,
                 verbose: false,
             };
@@ -101,7 +101,7 @@ async fn main() -> Result<()> {
                 project,
                 transport: "stdio".to_string(),
                 port: 3000,
-                model: "nomic-coderank".to_string(),
+                model: "bge-small".to_string(),
             };
             serve_cmd.execute().await
         }

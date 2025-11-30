@@ -35,5 +35,9 @@ tracing = { workspace = true }
 regex = { workspace = true }
 lazy_static = { workspace = true }
 
+# Config
+toml = { workspace = true }
+directories = { workspace = true }
+
 [dev-dependencies]
 tempfile = { workspace = true }

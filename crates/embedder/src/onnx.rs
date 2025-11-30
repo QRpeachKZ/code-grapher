@@ -13,11 +13,20 @@ use tracing::{debug, info, warn};
 
 use crate::profiles::EmbedderConfig;
 
+/// Fixed sequence length for optimal ANE performance.
+/// ANE prefers static shapes - using fixed padding avoids
+/// "Error in dynamically resizing for sequence length" CoreML errors.
+/// 128 tokens is a good balance for code symbols (functions, docstrings).
+/// For longer content, truncation will happen but embeddings remain stable.
+const FIXED_SEQ_LENGTH: usize = 128;
+
 /// ONNX Runtime embedder with hardware acceleration
 pub struct OnnxEmbedder {
     session: Arc<Mutex<Session>>,
     tokenizer: Arc<Tokenizer>,
     config: EmbedderConfig,
+    /// Use fixed sequence length for ANE optimization
+    use_fixed_length: bool,
 }
 
 impl OnnxEmbedder {
@@ -44,13 +53,37 @@ impl OnnxEmbedder {
         // Initialize ONNX Runtime session with hardware optimization
         let session = Self::create_session(model_path)?;
 
-        debug!("Embedder initialized successfully ({} dims)", config.dimensions);
+        // Fixed length padding is REQUIRED for CoreML to avoid
+        // "Error in dynamically resizing for sequence length" errors.
+        // CoreML EP doesn't handle dynamic shapes well - ANE needs static tensors.
+        #[cfg(target_os = "macos")]
+        let use_fixed_length = true;
+        #[cfg(not(target_os = "macos"))]
+        let use_fixed_length = false;
+
+        debug!(
+            "Embedder initialized successfully ({} dims, fixed_length={})",
+            config.dimensions, use_fixed_length
+        );
 
         Ok(Self {
             session: Arc::new(Mutex::new(session)),
             tokenizer: Arc::new(tokenizer),
             config,
+            use_fixed_length,
         })
+    }
+
+    /// Create embedder with explicit fixed length setting
+    pub fn with_fixed_length(
+        model_path: &Path,
+        tokenizer_path: &Path,
+        config: EmbedderConfig,
+        use_fixed_length: bool,
+    ) -> Result<Self> {
+        let mut embedder = Self::new(model_path, tokenizer_path, config)?;
+        embedder.use_fixed_length = use_fixed_length;
+        Ok(embedder)
     }
 
     /// Create ONNX Runtime session with optimal execution provider
@@ -80,12 +113,21 @@ impl OnnxEmbedder {
         if coreml_available {
             debug!("CoreML execution provider is available, attempting registration");
 
+            // Get cache directory for compiled CoreML models
+            let cache_dir = Self::get_coreml_cache_dir();
+
             // Configure CoreML for optimal performance:
             // - CPUAndNeuralEngine: uses ANE for supported ops, CPU for others
             // - with_subgraphs(true): enables CoreML on control flow subgraphs
-            let coreml_configured = CoreMLExecutionProvider::default()
+            // - with_model_cache_dir: caches compiled models for faster startup
+            let mut coreml_configured = CoreMLExecutionProvider::default()
                 .with_compute_units(CoreMLComputeUnits::CPUAndNeuralEngine)
                 .with_subgraphs(true);
+
+            if let Some(cache_path) = cache_dir {
+                debug!("CoreML model cache: {}", cache_path);
+                coreml_configured = coreml_configured.with_model_cache_dir(&cache_path);
+            }
 
             match coreml_configured.register(&mut builder) {
                 Ok(_) => {
@@ -102,6 +144,22 @@ impl OnnxEmbedder {
         builder.commit_from_file(model_path).map_err(|e| {
             CodeGrapherError::EmbeddingError(format!("Failed to load model: {}", e))
         })
+    }
+
+    /// Get cache directory for CoreML compiled models
+    #[cfg(target_os = "macos")]
+    fn get_coreml_cache_dir() -> Option<String> {
+        directories::ProjectDirs::from("", "", "code-grapher")
+            .map(|dirs| {
+                let cache_dir = dirs.cache_dir().join("coreml");
+                // Create directory if it doesn't exist
+                if let Err(e) = std::fs::create_dir_all(&cache_dir) {
+                    warn!("Failed to create CoreML cache dir: {}", e);
+                    return None;
+                }
+                cache_dir.to_string_lossy().to_string().into()
+            })
+            .flatten()
     }
 
     /// Create session for non-macOS platforms (CPU only)
@@ -123,17 +181,48 @@ impl OnnxEmbedder {
             .map_err(|e| CodeGrapherError::EmbeddingError(format!("Failed to load model: {}", e)))
     }
 
-    /// Tokenize text into input tensors
+    /// Tokenize text into input tensors with optional fixed-length padding for ANE
     fn tokenize(&self, text: &str) -> Result<(Vec<i64>, Vec<i64>, Vec<i64>)> {
         let encoding = self.tokenizer
             .encode(text, true)
             .map_err(|e| CodeGrapherError::EmbeddingError(format!("Tokenization failed: {}", e)))?;
 
-        let input_ids: Vec<i64> = encoding.get_ids().iter().map(|&id| id as i64).collect();
-        let attention_mask: Vec<i64> = encoding.get_attention_mask().iter().map(|&m| m as i64).collect();
-        let token_type_ids: Vec<i64> = encoding.get_type_ids().iter().map(|&t| t as i64).collect();
+        let mut input_ids: Vec<i64> = encoding.get_ids().iter().map(|&id| id as i64).collect();
+        let mut attention_mask: Vec<i64> = encoding.get_attention_mask().iter().map(|&m| m as i64).collect();
+        let mut token_type_ids: Vec<i64> = encoding.get_type_ids().iter().map(|&t| t as i64).collect();
+
+        // Apply fixed-length padding for ANE optimization
+        if self.use_fixed_length {
+            let target_len = FIXED_SEQ_LENGTH.min(self.config.max_length);
+            self.pad_to_length(&mut input_ids, &mut attention_mask, &mut token_type_ids, target_len);
+        }
 
         Ok((input_ids, attention_mask, token_type_ids))
+    }
+
+    /// Pad or truncate sequences to fixed length for ANE optimization
+    /// ANE performs best with static tensor shapes
+    fn pad_to_length(
+        &self,
+        input_ids: &mut Vec<i64>,
+        attention_mask: &mut Vec<i64>,
+        token_type_ids: &mut Vec<i64>,
+        target_len: usize,
+    ) {
+        let current_len = input_ids.len();
+
+        if current_len > target_len {
+            // Truncate
+            input_ids.truncate(target_len);
+            attention_mask.truncate(target_len);
+            token_type_ids.truncate(target_len);
+        } else if current_len < target_len {
+            // Pad with zeros (PAD token = 0, attention = 0)
+            let pad_len = target_len - current_len;
+            input_ids.extend(std::iter::repeat(0i64).take(pad_len));
+            attention_mask.extend(std::iter::repeat(0i64).take(pad_len)); // 0 = ignore padding
+            token_type_ids.extend(std::iter::repeat(0i64).take(pad_len));
+        }
     }
 
     /// Run inference on tokenized input (ORT 2.0 allows immutable session.run())
@@ -292,17 +381,11 @@ impl Embedder for OnnxEmbedder {
     async fn embed(&self, text: &str) -> Result<Vec<f32>> {
         debug!("Embedding text (length: {})", text.len());
 
-        // Tokenize
+        // Tokenize (handles truncation/padding for ANE optimization)
         let (input_ids, attention_mask, token_type_ids) = self.tokenize(text)?;
 
-        // Truncate if needed
-        let max_len = self.config.max_length.min(input_ids.len());
-        let input_ids = &input_ids[..max_len];
-        let attention_mask = &attention_mask[..max_len];
-        let token_type_ids = &token_type_ids[..max_len];
-
-        // Run inference (ORT 2.0 session.run() is immutable, no unsafe casting needed)
-        self.run_inference(input_ids, attention_mask, token_type_ids)
+        // Run inference
+        self.run_inference(&input_ids, &attention_mask, &token_type_ids)
     }
 
     async fn embed_batch(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {

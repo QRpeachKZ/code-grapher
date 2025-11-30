@@ -48,6 +48,7 @@ clap = { version = "4.4", features = ["derive", "env"] }
 
 # Config
 figment = { version = "0.10", features = ["toml", "env"] }
+toml = "0.8"
 
 # IDs
 uuid = { version = "1.6", features = ["v4", "serde"] }

@@ -29,8 +29,8 @@ pub struct IndexCommand {
     #[arg(long)]
     pub include_deps: bool,
 
-    /// Embedding model to use (nomic-coderank, bge-small)
-    #[arg(long, default_value = "nomic-coderank")]
+    /// Embedding model to use (bge-small, bge-base, bge-m3, nomic-coderank)
+    #[arg(long, default_value = "bge-small")]
     pub model: String,
 
     /// Enable debug output (warning: generates many tokens)

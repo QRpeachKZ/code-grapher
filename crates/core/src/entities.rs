@@ -477,3 +477,203 @@ pub enum SymbolUsageType {
     /// Uses the symbol as a type annotation
     UsesAsType,
 }
+
+// ============================================================================
+// BGE-M3 Multi-Vector Embeddings Support
+// ============================================================================
+
+/// Sparse embedding entry (token ID -> weight).
+///
+/// Used by BGE-M3 for lexical matching (BM25-like).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SparseEntry {
+    /// Token ID from vocabulary
+    pub token_id: u32,
+    /// Weight/importance of this token
+    pub weight: f32,
+}
+
+/// Sparse embedding vector.
+///
+/// Represents lexical features for hybrid search.
+/// Complementary to dense embeddings for keyword matching.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SparseEmbedding {
+    /// Non-zero entries sorted by token_id
+    pub entries: Vec<SparseEntry>,
+}
+
+impl SparseEmbedding {
+    /// Create a new sparse embedding from entries
+    pub fn new(entries: Vec<SparseEntry>) -> Self {
+        Self { entries }
+    }
+
+    /// Create empty sparse embedding
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    /// Check if embedding is empty
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Number of non-zero entries
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Compute dot product with another sparse embedding
+    pub fn dot(&self, other: &SparseEmbedding) -> f32 {
+        let mut score = 0.0f32;
+        let mut i = 0;
+        let mut j = 0;
+
+        while i < self.entries.len() && j < other.entries.len() {
+            if self.entries[i].token_id == other.entries[j].token_id {
+                score += self.entries[i].weight * other.entries[j].weight;
+                i += 1;
+                j += 1;
+            } else if self.entries[i].token_id < other.entries[j].token_id {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
+
+        score
+    }
+}
+
+/// ColBERT token-level embeddings.
+///
+/// Each token gets its own embedding vector, enabling
+/// late-interaction retrieval with MaxSim scoring.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ColBERTEmbedding {
+    /// Token embeddings (num_tokens x dimension)
+    pub token_embeddings: Vec<Vec<f32>>,
+    /// Token mask (1 for real tokens, 0 for padding)
+    pub mask: Vec<bool>,
+}
+
+impl ColBERTEmbedding {
+    /// Create a new ColBERT embedding
+    pub fn new(token_embeddings: Vec<Vec<f32>>, mask: Vec<bool>) -> Self {
+        Self { token_embeddings, mask }
+    }
+
+    /// Number of tokens
+    pub fn len(&self) -> usize {
+        self.token_embeddings.len()
+    }
+
+    /// Check if empty
+    pub fn is_empty(&self) -> bool {
+        self.token_embeddings.is_empty()
+    }
+
+    /// Compute MaxSim score with another ColBERT embedding
+    pub fn max_sim(&self, other: &ColBERTEmbedding) -> f32 {
+        if self.is_empty() || other.is_empty() {
+            return 0.0;
+        }
+
+        let mut total_score = 0.0f32;
+        let mut count = 0;
+
+        for (emb_q, &mask_q) in self.token_embeddings.iter().zip(&self.mask) {
+            if !mask_q {
+                continue;
+            }
+
+            let mut max_score = f32::NEG_INFINITY;
+            for (emb_d, &mask_d) in other.token_embeddings.iter().zip(&other.mask) {
+                if !mask_d {
+                    continue;
+                }
+
+                let score = cosine_similarity(emb_q, emb_d);
+                if score > max_score {
+                    max_score = score;
+                }
+            }
+
+            if max_score > f32::NEG_INFINITY {
+                total_score += max_score;
+                count += 1;
+            }
+        }
+
+        if count > 0 {
+            total_score / count as f32
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Helper function for cosine similarity
+fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
+    if a.len() != b.len() {
+        return 0.0;
+    }
+
+    let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+    let norm_a: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let norm_b: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
+
+    if norm_a > 0.0 && norm_b > 0.0 {
+        dot / (norm_a * norm_b)
+    } else {
+        0.0
+    }
+}
+
+/// Multi-vector embedding result from BGE-M3.
+///
+/// Contains dense, sparse, and optionally ColBERT embeddings.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MultiVectorEmbedding {
+    /// Dense embedding (default: 1024 dims for BGE-M3)
+    pub dense: Vec<f32>,
+    /// Sparse/lexical embedding for keyword matching
+    pub sparse: Option<SparseEmbedding>,
+    /// ColBERT token embeddings for MaxSim retrieval
+    pub colbert: Option<ColBERTEmbedding>,
+}
+
+impl MultiVectorEmbedding {
+    /// Create with just dense embedding
+    pub fn dense_only(dense: Vec<f32>) -> Self {
+        Self {
+            dense,
+            sparse: None,
+            colbert: None,
+        }
+    }
+
+    /// Create with dense and sparse embeddings
+    pub fn with_sparse(dense: Vec<f32>, sparse: SparseEmbedding) -> Self {
+        Self {
+            dense,
+            sparse: Some(sparse),
+            colbert: None,
+        }
+    }
+
+    /// Create with all embedding types
+    pub fn full(dense: Vec<f32>, sparse: SparseEmbedding, colbert: ColBERTEmbedding) -> Self {
+        Self {
+            dense,
+            sparse: Some(sparse),
+            colbert: Some(colbert),
+        }
+    }
+
+    /// Get dimension of dense embedding
+    pub fn dimension(&self) -> usize {
+        self.dense.len()
+    }
+}
