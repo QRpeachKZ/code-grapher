@@ -14,10 +14,11 @@ pub struct EmbeddingModelConfig {
 
 impl EmbeddingModelConfig {
     /// BGE-small-en-v1.5 (33M params, 384 dims, general-purpose)
+    /// Uses ONNX format with CoreML acceleration on Apple Silicon
     pub fn bge_small() -> Self {
         Self {
             repo_id: "BAAI/bge-small-en-v1.5".to_string(),
-            model_file: "model.onnx".to_string(),
+            model_file: "onnx/model.onnx".to_string(), // ONNX version in onnx/ subfolder
             tokenizer_file: "tokenizer.json".to_string(),
             config_file: "config.json".to_string(),
         }
