@@ -128,8 +128,8 @@ impl EmbeddingModelConfig {
         }
     }
 
-    /// BGE-M3 multilingual model (1024 dims, 8192 max tokens)
-    /// Uses FP16 ONNX for optimal ANE performance on Apple Silicon
+    /// BGE-M3 multilingual model (1024 dims, 8192 max tokens) - FP32
+    /// Full precision ONNX (~2.2GB) from BAAI repo
     /// Supports dense, sparse (lexical), and ColBERT embeddings
     pub fn bge_m3() -> Self {
         Self {
@@ -140,13 +140,14 @@ impl EmbeddingModelConfig {
         }
     }
 
-    /// BGE-M3 with FP16 quantization for better ANE performance
-    /// ~1.13GB model size, optimized for Neural Engine
+    /// BGE-M3 with FP16 quantization for optimal ANE performance
+    /// ~1.13GB model size from Xenova/bge-m3 repo (optimized for transformers.js)
+    /// Recommended for Apple Silicon with CoreML
     pub fn bge_m3_fp16() -> Self {
         Self {
-            repo_id: "BAAI/bge-m3".to_string(),
+            repo_id: "Xenova/bge-m3".to_string(),
             model_file: "onnx/model_fp16.onnx".to_string(),
-            tokenizer_file: "tokenizer.json".to_string(),
+            tokenizer_file: "tokenizer.json".to_string(),  // in root, not onnx/
             config_file: "config.json".to_string(),
         }
     }
@@ -390,7 +391,8 @@ mod tests {
     #[test]
     fn test_bge_m3_fp16_config() {
         let config = EmbeddingModelConfig::bge_m3_fp16();
-        assert_eq!(config.repo_id, "BAAI/bge-m3");
+        // FP16 version from Xenova repo (optimized for transformers.js)
+        assert_eq!(config.repo_id, "Xenova/bge-m3");
         assert_eq!(config.model_file, "onnx/model_fp16.onnx");
     }
 

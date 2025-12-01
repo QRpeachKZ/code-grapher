@@ -27,6 +27,8 @@ pub struct OnnxEmbedder {
     config: EmbedderConfig,
     /// Use fixed sequence length for ANE optimization
     use_fixed_length: bool,
+    /// Whether model requires token_type_ids (BERT-based) or not (XLM-RoBERTa/BGE-M3)
+    has_token_type_ids: bool,
 }
 
 impl OnnxEmbedder {
@@ -53,6 +55,15 @@ impl OnnxEmbedder {
         // Initialize ONNX Runtime session with hardware optimization
         let session = Self::create_session(model_path)?;
 
+        // Check if model has token_type_ids input (BERT-based models have it, XLM-RoBERTa/BGE-M3 don't)
+        let has_token_type_ids = session.inputs.iter()
+            .any(|input| input.name == "token_type_ids");
+
+        debug!(
+            "Model inputs: {:?}",
+            session.inputs.iter().map(|i| &i.name).collect::<Vec<_>>()
+        );
+
         // Fixed length padding is REQUIRED for CoreML to avoid
         // "Error in dynamically resizing for sequence length" errors.
         // CoreML EP doesn't handle dynamic shapes well - ANE needs static tensors.
@@ -62,8 +73,8 @@ impl OnnxEmbedder {
         let use_fixed_length = false;
 
         debug!(
-            "Embedder initialized successfully ({} dims, fixed_length={})",
-            config.dimensions, use_fixed_length
+            "Embedder initialized successfully ({} dims, fixed_length={}, has_token_type_ids={})",
+            config.dimensions, use_fixed_length, has_token_type_ids
         );
 
         Ok(Self {
@@ -71,6 +82,7 @@ impl OnnxEmbedder {
             tokenizer: Arc::new(tokenizer),
             config,
             use_fixed_length,
+            has_token_type_ids,
         })
     }
 
@@ -247,13 +259,6 @@ impl OnnxEmbedder {
             CodeGrapherError::EmbeddingError(format!("Failed to create attention_mask array: {}", e))
         })?;
 
-        let token_type_ids_array = Array2::from_shape_vec(
-            (1, seq_len),
-            token_type_ids.to_vec()
-        ).map_err(|e| {
-            CodeGrapherError::EmbeddingError(format!("Failed to create token_type_ids array: {}", e))
-        })?;
-
         // Create ORT values from owned ndarray (ORT 2.0 requires owned data, not views)
         let input_ids_value = Value::from_array(input_ids_array).map_err(|e| {
             CodeGrapherError::EmbeddingError(format!("Failed to create input_ids value: {}", e))
@@ -263,21 +268,37 @@ impl OnnxEmbedder {
             CodeGrapherError::EmbeddingError(format!("Failed to create attention_mask value: {}", e))
         })?;
 
-        let token_type_ids_value = Value::from_array(token_type_ids_array).map_err(|e| {
-            CodeGrapherError::EmbeddingError(format!("Failed to create token_type_ids value: {}", e))
-        })?;
-
         // Run inference and extract data within mutex scope
         let (shape_usize, data_owned) = {
             let mut session = self.session.lock()
                 .map_err(|e| CodeGrapherError::EmbeddingError(format!("Failed to lock session: {}", e)))?;
 
-            let outputs = session.run(ort::inputs![
-                "input_ids" => input_ids_value,
-                "attention_mask" => attention_mask_value,
-                "token_type_ids" => token_type_ids_value,
-            ])
-                .map_err(|e| CodeGrapherError::EmbeddingError(format!("Inference failed: {}", e)))?;
+            // Build inputs based on model requirements
+            // BERT-based models need token_type_ids, XLM-RoBERTa/BGE-M3 don't
+            let outputs = if self.has_token_type_ids {
+                let token_type_ids_array = Array2::from_shape_vec(
+                    (1, seq_len),
+                    token_type_ids.to_vec()
+                ).map_err(|e| {
+                    CodeGrapherError::EmbeddingError(format!("Failed to create token_type_ids array: {}", e))
+                })?;
+
+                let token_type_ids_value = Value::from_array(token_type_ids_array).map_err(|e| {
+                    CodeGrapherError::EmbeddingError(format!("Failed to create token_type_ids value: {}", e))
+                })?;
+
+                session.run(ort::inputs![
+                    "input_ids" => input_ids_value,
+                    "attention_mask" => attention_mask_value,
+                    "token_type_ids" => token_type_ids_value,
+                ])
+            } else {
+                // XLM-RoBERTa based models (BGE-M3) don't use token_type_ids
+                session.run(ort::inputs![
+                    "input_ids" => input_ids_value,
+                    "attention_mask" => attention_mask_value,
+                ])
+            }.map_err(|e| CodeGrapherError::EmbeddingError(format!("Inference failed: {}", e)))?;
 
             // Extract embeddings from output (ORT 2.0 API)
             // Try common output names: last_hidden_state, sentence_embedding, or first output
