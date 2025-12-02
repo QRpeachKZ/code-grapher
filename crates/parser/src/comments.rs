@@ -68,7 +68,10 @@ impl PythonCommentParser {
 
     fn parse_comment(text: &str, line: usize, column: usize, is_inline: bool) -> ParsedComment {
         if let Some(caps) = TODO_PATTERN.captures(text) {
-            let marker = caps.get(1).map(|m| m.as_str().to_uppercase()).unwrap_or_default();
+            let marker = caps
+                .get(1)
+                .map(|m| m.as_str().to_uppercase())
+                .unwrap_or_default();
             let comment_type = match marker.as_str() {
                 "TODO" => CommentType::Todo,
                 "FIXME" => CommentType::Fixme,
@@ -165,11 +168,16 @@ impl RustCommentParser {
                     || line[comment_start..].starts_with("//!");
 
                 if !is_doc {
-                    let prefix_len = if line[comment_start..].starts_with("//") { 2 } else { 0 };
+                    let prefix_len = if line[comment_start..].starts_with("//") {
+                        2
+                    } else {
+                        0
+                    };
                     let comment_text = line[comment_start + prefix_len..].trim();
                     let is_inline = comment_start > 0 && !line[..comment_start].trim().is_empty();
 
-                    let parsed = Self::parse_comment(comment_text, line_num, comment_start, is_inline);
+                    let parsed =
+                        Self::parse_comment(comment_text, line_num, comment_start, is_inline);
                     Self::categorize_comment(&mut collection, parsed);
                 }
             }
@@ -216,7 +224,10 @@ impl RustCommentParser {
         }
 
         if let Some(caps) = TODO_PATTERN.captures(text) {
-            let marker = caps.get(1).map(|m| m.as_str().to_uppercase()).unwrap_or_default();
+            let marker = caps
+                .get(1)
+                .map(|m| m.as_str().to_uppercase())
+                .unwrap_or_default();
             let comment_type = match marker.as_str() {
                 "TODO" => CommentType::Todo,
                 "FIXME" => CommentType::Fixme,

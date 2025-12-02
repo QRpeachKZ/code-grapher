@@ -46,7 +46,8 @@ impl ReciprocalRankFusion {
                 *rrf_scores.entry(node_id).or_insert(0.0) += rrf_score;
 
                 // Store the result (use the one with highest original score if duplicate)
-                node_map.entry(node_id)
+                node_map
+                    .entry(node_id)
                     .and_modify(|existing| {
                         if result.score > existing.score {
                             *existing = result.clone();
@@ -88,7 +89,10 @@ impl ReciprocalRankFusion {
     ///
     /// # Returns
     /// Weighted RRF fusion
-    pub fn fuse_weighted(&self, weighted_lists: Vec<(f32, Vec<SearchResult>)>) -> Vec<SearchResult> {
+    pub fn fuse_weighted(
+        &self,
+        weighted_lists: Vec<(f32, Vec<SearchResult>)>,
+    ) -> Vec<SearchResult> {
         let mut rrf_scores: HashMap<NodeId, f32> = HashMap::new();
         let mut node_map: HashMap<NodeId, SearchResult> = HashMap::new();
 
@@ -101,7 +105,8 @@ impl ReciprocalRankFusion {
 
                 *rrf_scores.entry(node_id).or_insert(0.0) += rrf_score;
 
-                node_map.entry(node_id)
+                node_map
+                    .entry(node_id)
                     .and_modify(|existing| {
                         if result.score > existing.score {
                             *existing = result.clone();
@@ -175,16 +180,34 @@ mod tests {
 
         // Vector search: node1 (0.9), node2 (0.7), node3 (0.5)
         let vector_results = vec![
-            SearchResult { node: node1.clone(), score: 0.9 },
-            SearchResult { node: node2.clone(), score: 0.7 },
-            SearchResult { node: node3.clone(), score: 0.5 },
+            SearchResult {
+                node: node1.clone(),
+                score: 0.9,
+            },
+            SearchResult {
+                node: node2.clone(),
+                score: 0.7,
+            },
+            SearchResult {
+                node: node3.clone(),
+                score: 0.5,
+            },
         ];
 
         // BM25 search: node3 (15.0), node1 (10.0), node2 (5.0)
         let bm25_results = vec![
-            SearchResult { node: node3.clone(), score: 15.0 },
-            SearchResult { node: node1.clone(), score: 10.0 },
-            SearchResult { node: node2.clone(), score: 5.0 },
+            SearchResult {
+                node: node3.clone(),
+                score: 15.0,
+            },
+            SearchResult {
+                node: node1.clone(),
+                score: 10.0,
+            },
+            SearchResult {
+                node: node2.clone(),
+                score: 5.0,
+            },
         ];
 
         let fused = rrf.fuse_two(vector_results, bm25_results);
@@ -205,8 +228,14 @@ mod tests {
         let node1 = create_test_node("func1");
         let node2 = create_test_node("func2");
 
-        let list1 = vec![SearchResult { node: node1.clone(), score: 0.9 }];
-        let list2 = vec![SearchResult { node: node2.clone(), score: 0.8 }];
+        let list1 = vec![SearchResult {
+            node: node1.clone(),
+            score: 0.9,
+        }];
+        let list2 = vec![SearchResult {
+            node: node2.clone(),
+            score: 0.8,
+        }];
 
         let fused = rrf.fuse_two(list1, list2);
 
@@ -221,20 +250,29 @@ mod tests {
         let node2 = create_test_node("func2");
 
         let vector_results = vec![
-            SearchResult { node: node1.clone(), score: 0.9 },
-            SearchResult { node: node2.clone(), score: 0.5 },
+            SearchResult {
+                node: node1.clone(),
+                score: 0.9,
+            },
+            SearchResult {
+                node: node2.clone(),
+                score: 0.5,
+            },
         ];
 
         let bm25_results = vec![
-            SearchResult { node: node2.clone(), score: 10.0 },
-            SearchResult { node: node1.clone(), score: 5.0 },
+            SearchResult {
+                node: node2.clone(),
+                score: 10.0,
+            },
+            SearchResult {
+                node: node1.clone(),
+                score: 5.0,
+            },
         ];
 
         // Weight vector search 2x more than BM25
-        let fused = rrf.fuse_weighted(vec![
-            (2.0, vector_results),
-            (1.0, bm25_results),
-        ]);
+        let fused = rrf.fuse_weighted(vec![(2.0, vector_results), (1.0, bm25_results)]);
 
         assert_eq!(fused.len(), 2);
         // node1 should rank higher due to vector weight
@@ -246,7 +284,10 @@ mod tests {
         let rrf = ReciprocalRankFusion::with_k(10.0);
 
         let node = create_test_node("func");
-        let results = vec![SearchResult { node: node.clone(), score: 1.0 }];
+        let results = vec![SearchResult {
+            node: node.clone(),
+            score: 1.0,
+        }];
 
         let fused = rrf.fuse(vec![results]);
 

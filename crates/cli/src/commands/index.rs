@@ -1,17 +1,23 @@
 use anyhow::Result;
+use chrono::Utc;
 use clap::Args;
-use code_grapher_core::{GraphStore, ProjectInfo, ProjectRegistry, TextStore, VectorStore};
+use code_grapher_core::{
+    GraphStore, IntegrationLink, IntegrationRole, ProjectInfo, ProjectRegistry, TextStore,
+    VectorStore,
+};
 use code_grapher_embedder::{create_embedder, EmbeddingModel};
-use code_grapher_storage::{save_graph, LanceDbVectorStore, PetGraphStore, TantivyTextStore};
+use code_grapher_parser::{FastApiDetector, HttpxDetector, IntegrationMatcher, PydanticExtractor};
+use code_grapher_storage::{
+    save_graph, IntegrationStore, LanceDbVectorStore, PetGraphStore, TantivyTextStore,
+};
 use indicatif::{ProgressBar, ProgressStyle};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use tracing::debug;
+use tracing::{debug, warn};
 use walkdir::WalkDir;
-use chrono::Utc;
 
 use crate::parser_factory::ParserFactory;
 
@@ -100,12 +106,17 @@ impl IndexCommand {
         if !self.force
             && vector_store.needs_migration(embedding_model.as_str(), embedding_model.dimension())
         {
-            let stored_model = vector_store.get_model_name().unwrap_or("unknown".to_string());
+            let stored_model = vector_store
+                .get_model_name()
+                .unwrap_or("unknown".to_string());
             let stored_dim = vector_store.get_dimension().unwrap_or(0);
 
-            eprintln!("⚠️  Model mismatch: {} ({} dims) → {} ({} dims)",
-                stored_model, stored_dim,
-                embedding_model.as_str(), embedding_model.dimension()
+            eprintln!(
+                "⚠️  Model mismatch: {} ({} dims) → {} ({} dims)",
+                stored_model,
+                stored_dim,
+                embedding_model.as_str(),
+                embedding_model.dimension()
             );
             eprintln!("   Run with --force to re-index.");
             anyhow::bail!("Embedding model mismatch. Re-run with --force to migrate.");
@@ -267,6 +278,18 @@ impl IndexCommand {
         save_graph(&graph_store, &graph_file)?;
         pb.finish_and_clear();
 
+        // Get project ID for integration store
+        let project_id = storage_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("unknown")
+            .to_string();
+
+        // HTTP Integration Detection (optional - errors don't block main indexing)
+        let (endpoint_count, call_count) = self
+            .detect_http_integrations(&storage_dir, &project_id, &file_contents)
+            .await;
+
         // Save metadata
         self.save_metadata(
             &storage_dir,
@@ -282,13 +305,25 @@ impl IndexCommand {
         let duration = start.elapsed();
 
         // Compact summary
-        println!(
-            "✓ Done in {:.1}s: {} nodes, {} edges, {} files",
-            duration.as_secs_f64(),
-            all_nodes.len(),
-            edge_count,
-            files.len()
-        );
+        if endpoint_count > 0 || call_count > 0 {
+            println!(
+                "✓ Done in {:.1}s: {} nodes, {} edges, {} files, {} endpoints, {} HTTP calls",
+                duration.as_secs_f64(),
+                all_nodes.len(),
+                edge_count,
+                files.len(),
+                endpoint_count,
+                call_count
+            );
+        } else {
+            println!(
+                "✓ Done in {:.1}s: {} nodes, {} edges, {} files",
+                duration.as_secs_f64(),
+                all_nodes.len(),
+                edge_count,
+                files.len()
+            );
+        }
 
         Ok(())
     }
@@ -531,5 +566,189 @@ impl IndexCommand {
         }
 
         Ok(languages.into_iter().collect())
+    }
+
+    /// Detect HTTP integrations (FastAPI endpoints and httpx calls).
+    ///
+    /// This is an optional feature - errors are logged but do not block
+    /// the main indexing pipeline.
+    ///
+    /// Returns (endpoint_count, call_count).
+    async fn detect_http_integrations(
+        &self,
+        storage_dir: &Path,
+        project_id: &str,
+        file_contents: &[(PathBuf, String)],
+    ) -> (usize, usize) {
+        let pb = self.create_spinner("Detecting HTTP integrations...");
+
+        // Filter Python files only (HTTP detection currently only supports Python)
+        let python_files: Vec<_> = file_contents
+            .iter()
+            .filter(|(path, _)| {
+                path.extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e == "py")
+                    .unwrap_or(false)
+            })
+            .collect();
+
+        if python_files.is_empty() {
+            pb.finish_and_clear();
+            return (0, 0);
+        }
+
+        // Initialize detectors
+        let fastapi_detector = match FastApiDetector::new() {
+            Ok(d) => d,
+            Err(e) => {
+                warn!("Failed to initialize FastAPI detector: {}", e);
+                pb.finish_and_clear();
+                return (0, 0);
+            }
+        };
+
+        let httpx_detector = match HttpxDetector::new() {
+            Ok(d) => d,
+            Err(e) => {
+                warn!("Failed to initialize httpx detector: {}", e);
+                pb.finish_and_clear();
+                return (0, 0);
+            }
+        };
+
+        let pydantic_extractor = match PydanticExtractor::new() {
+            Ok(e) => e,
+            Err(e) => {
+                warn!("Failed to initialize Pydantic extractor: {}", e);
+                pb.finish_and_clear();
+                return (0, 0);
+            }
+        };
+
+        // Detect endpoints and calls
+        let mut all_endpoints = Vec::new();
+        let mut all_calls = Vec::new();
+        let mut all_schemas = Vec::new();
+
+        for (path, content) in &python_files {
+            let file_path = path.to_string_lossy();
+
+            // Detect FastAPI endpoints
+            let endpoints = fastapi_detector.detect_endpoints(content, &file_path);
+            all_endpoints.extend(endpoints);
+
+            // Detect httpx/requests calls
+            let calls = httpx_detector.detect_calls(content, &file_path);
+            all_calls.extend(calls);
+
+            // Extract Pydantic schemas
+            let schemas = pydantic_extractor.extract_schemas(content, &file_path);
+            all_schemas.extend(schemas);
+        }
+
+        self.debug_log(&format!(
+            "HTTP detection: {} endpoints, {} calls, {} schemas",
+            all_endpoints.len(),
+            all_calls.len(),
+            all_schemas.len()
+        ));
+
+        // Match integrations for cross-reference insights
+        let matcher = IntegrationMatcher::new();
+        let _matches = matcher.match_integrations(&all_endpoints, &all_calls, Some(&all_schemas));
+
+        // Store integrations
+        let integration_result = self
+            .store_http_integrations(storage_dir, project_id, &all_endpoints, &all_calls)
+            .await;
+
+        if let Err(e) = integration_result {
+            warn!("Failed to store HTTP integrations: {}", e);
+        }
+
+        pb.finish_and_clear();
+
+        (all_endpoints.len(), all_calls.len())
+    }
+
+    /// Store detected HTTP integrations in the IntegrationStore.
+    async fn store_http_integrations(
+        &self,
+        storage_dir: &Path,
+        project_id: &str,
+        endpoints: &[code_grapher_core::DetectedHttpEndpoint],
+        calls: &[code_grapher_core::DetectedHttpCall],
+    ) -> Result<()> {
+        // Load or create integration store
+        let integration_store = IntegrationStore::load_or_create(storage_dir.to_path_buf())
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to load integration store: {}", e))?;
+
+        // Clear old integrations for this project
+        integration_store
+            .remove_project(project_id)
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to remove old integrations: {}", e))?;
+
+        // Add endpoint integrations (providers)
+        for endpoint in endpoints {
+            let normalized_path = FastApiDetector::normalize_path_pattern(&endpoint.path);
+
+            let link = IntegrationLink::new(
+                project_id,
+                endpoint.handler_node_id,
+                &endpoint.handler_name,
+                &endpoint.file_path,
+                IntegrationRole::Provider,
+            );
+
+            if let Err(e) = integration_store
+                .find_or_create(endpoint.method, &normalized_path, link)
+                .await
+            {
+                self.debug_log(&format!(
+                    "Failed to store endpoint {}: {}",
+                    endpoint.path, e
+                ));
+            }
+        }
+
+        // Add HTTP call integrations (consumers)
+        for call in calls {
+            let normalized_path = HttpxDetector::normalize_path_pattern(&call.url_pattern);
+
+            let link = IntegrationLink::new(
+                project_id,
+                call.caller_node_id,
+                &call.caller_name,
+                &call.file_path,
+                IntegrationRole::Consumer,
+            );
+
+            if let Err(e) = integration_store
+                .find_or_create(call.method, &normalized_path, link)
+                .await
+            {
+                self.debug_log(&format!(
+                    "Failed to store HTTP call {}: {}",
+                    call.url_pattern, e
+                ));
+            }
+        }
+
+        // Save integration store
+        integration_store
+            .save()
+            .await
+            .map_err(|e| anyhow::anyhow!("Failed to save integration store: {}", e))?;
+
+        self.debug_log(&format!(
+            "Stored {} endpoints and {} HTTP calls",
+            endpoints.len(),
+            calls.len()
+        ));
+
+        Ok(())
     }
 }

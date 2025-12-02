@@ -145,7 +145,8 @@ impl<'a, V: VectorStore + ?Sized> SimilarityDetector<'a, V> {
         limit: usize,
     ) -> Vec<SimilarityPair> {
         // Search for similar code
-        let results = self.vector_store
+        let results = self
+            .vector_store
             .search(query_embedding, limit + 1) // +1 to account for self-match
             .await
             .unwrap_or_default();
@@ -230,7 +231,9 @@ impl<'a, V: VectorStore + ?Sized> SimilarityDetector<'a, V> {
                     ));
 
                     if include_source {
-                        let preview: String = pair.node_b.source_code
+                        let preview: String = pair
+                            .node_b
+                            .source_code
                             .lines()
                             .take(5)
                             .collect::<Vec<_>>()
@@ -306,9 +309,18 @@ impl<'a, V: VectorStore + ?Sized> SimilarityDetector<'a, V> {
         }
 
         // Add summary
-        let near_dup = similar.iter().filter(|p| p.category == SimilarityCategory::NearDuplicate).count();
-        let sim_impl = similar.iter().filter(|p| p.category == SimilarityCategory::SimilarImplementation).count();
-        let sim_struct = similar.iter().filter(|p| p.category == SimilarityCategory::SimilarStructure).count();
+        let near_dup = similar
+            .iter()
+            .filter(|p| p.category == SimilarityCategory::NearDuplicate)
+            .count();
+        let sim_impl = similar
+            .iter()
+            .filter(|p| p.category == SimilarityCategory::SimilarImplementation)
+            .count();
+        let sim_struct = similar
+            .iter()
+            .filter(|p| p.category == SimilarityCategory::SimilarStructure)
+            .count();
 
         if near_dup > 0 || sim_impl > 0 {
             output.push_str("💡 Recommendations:\n");
@@ -414,7 +426,9 @@ mod tests {
     #[test]
     fn test_format_empty_report() {
         let pairs: Vec<SimilarityPair> = vec![];
-        let report = SimilarityDetector::<code_grapher_storage::LanceDbVectorStore>::format_report(&pairs, false);
+        let report = SimilarityDetector::<code_grapher_storage::LanceDbVectorStore>::format_report(
+            &pairs, false,
+        );
         assert!(report.contains("No similar code found"));
     }
 }

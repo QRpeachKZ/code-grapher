@@ -144,7 +144,10 @@ fn parse_integration_type(via_text: Option<&str>) -> IntegrationType {
 
     // Check for "library" or "import"
     let text_lower = text.to_lowercase();
-    if text_lower.contains("library") || text_lower.contains("import") || text_lower.contains("package") {
+    if text_lower.contains("library")
+        || text_lower.contains("import")
+        || text_lower.contains("package")
+    {
         return IntegrationType::Library;
     }
 

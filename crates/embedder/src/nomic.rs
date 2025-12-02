@@ -1,12 +1,12 @@
 use async_trait::async_trait;
-use candle_core::{Device, Tensor, DType};
+use candle_core::{DType, Device, Tensor};
 use candle_nn::VarBuilder;
 use candle_transformers::models::bert::{BertModel, Config as BertConfig};
-use code_grapher_core::{Embedder, Result, CodeGrapherError};
+use code_grapher_core::{CodeGrapherError, Embedder, Result};
+use serde_json;
 use std::sync::Arc;
 use tokenizers::Tokenizer;
 use tracing::debug;
-use serde_json;
 
 use crate::model_loader::{EmbeddingModelConfig, EmbeddingModelLoader};
 
@@ -27,7 +27,7 @@ pub struct NomicEmbedder {
     device: Device,
     max_length: usize,
     batch_size: usize,
-    hidden_size: usize,  // Store dimension from config
+    hidden_size: usize, // Store dimension from config
 }
 
 impl NomicEmbedder {
@@ -42,7 +42,9 @@ impl NomicEmbedder {
 
         // Use CPU for stability as Metal layer-norm implementation is missing in candle v0.8
         // Upgrading candle is blocked by lancedb dependency conflicts.
-        debug!("Using CPU device for embedding (Metal disabled due to missing kernels in candle v0.8)");
+        debug!(
+            "Using CPU device for embedding (Metal disabled due to missing kernels in candle v0.8)"
+        );
         let device = Device::Cpu;
 
         debug!("Using device: {:?}", device);
@@ -64,24 +66,25 @@ impl NomicEmbedder {
         })?;
 
         // Load BERT model config (all-MiniLM-L6-v2 uses standard BERT config)
-        let bert_config: BertConfig = serde_json::from_str(
-            &std::fs::read_to_string(&config_path).map_err(|e| {
+        let bert_config: BertConfig =
+            serde_json::from_str(&std::fs::read_to_string(&config_path).map_err(|e| {
                 CodeGrapherError::EmbeddingError(format!("Failed to read config: {}", e))
-            })?
-        ).map_err(|e| {
-            CodeGrapherError::EmbeddingError(format!("Failed to parse BERT config: {}", e))
-        })?;
+            })?)
+            .map_err(|e| {
+                CodeGrapherError::EmbeddingError(format!("Failed to parse BERT config: {}", e))
+            })?;
 
-        debug!("Model config: hidden_size={}, num_layers={}",
-              bert_config.hidden_size, bert_config.num_hidden_layers);
+        debug!(
+            "Model config: hidden_size={}, num_layers={}",
+            bert_config.hidden_size, bert_config.num_hidden_layers
+        );
 
         // Load model weights from safetensors
         debug!("Loading model weights from: {:?}", model_path);
         let vb = unsafe {
-            VarBuilder::from_mmaped_safetensors(&[model_path], DType::F32, &device)
-                .map_err(|e| {
-                    CodeGrapherError::EmbeddingError(format!("Failed to load safetensors: {}", e))
-                })?
+            VarBuilder::from_mmaped_safetensors(&[model_path], DType::F32, &device).map_err(
+                |e| CodeGrapherError::EmbeddingError(format!("Failed to load safetensors: {}", e)),
+            )?
         };
 
         let model = BertModel::load(vb, &bert_config).map_err(|e| {
@@ -106,11 +109,10 @@ impl NomicEmbedder {
     /// Embed a single text (internal implementation)
     fn embed_single(&self, text: &str) -> Result<Vec<f32>> {
         // Tokenize
-        let encoding = self.tokenizer
+        let encoding = self
+            .tokenizer
             .encode(text, true)
-            .map_err(|e| {
-                CodeGrapherError::EmbeddingError(format!("Tokenization failed: {}", e))
-            })?;
+            .map_err(|e| CodeGrapherError::EmbeddingError(format!("Tokenization failed: {}", e)))?;
 
         let tokens = encoding.get_ids();
         let attention_mask = encoding.get_attention_mask();
@@ -151,9 +153,12 @@ impl NomicEmbedder {
         })?;
 
         // Forward pass
-        let output = self.model.forward(&token_ids, &attention_mask, Some(&token_type_ids)).map_err(|e| {
-            CodeGrapherError::EmbeddingError(format!("Model forward pass failed: {}", e))
-        })?;
+        let output = self
+            .model
+            .forward(&token_ids, &attention_mask, Some(&token_type_ids))
+            .map_err(|e| {
+                CodeGrapherError::EmbeddingError(format!("Model forward pass failed: {}", e))
+            })?;
 
         // Mean pooling with attention mask
         let embedding = self.mean_pool(&output, &attention_mask)?;
@@ -177,11 +182,15 @@ impl NomicEmbedder {
         // Expand attention mask to match embeddings shape
         let attention_mask = attention_mask
             .unsqueeze(2)
-            .map_err(|e| CodeGrapherError::EmbeddingError(format!("Failed to unsqueeze mask: {}", e)))?
+            .map_err(|e| {
+                CodeGrapherError::EmbeddingError(format!("Failed to unsqueeze mask: {}", e))
+            })?
             .expand(embeddings.shape())
             .map_err(|e| CodeGrapherError::EmbeddingError(format!("Failed to expand mask: {}", e)))?
             .to_dtype(DType::F32)
-            .map_err(|e| CodeGrapherError::EmbeddingError(format!("Failed to convert mask dtype: {}", e)))?;
+            .map_err(|e| {
+                CodeGrapherError::EmbeddingError(format!("Failed to convert mask dtype: {}", e))
+            })?;
 
         // Multiply embeddings by attention mask
         let masked_embeddings = embeddings.mul(&attention_mask).map_err(|e| {
@@ -194,9 +203,9 @@ impl NomicEmbedder {
         })?;
 
         // Sum attention mask over sequence dimension
-        let sum_mask = attention_mask.sum(1).map_err(|e| {
-            CodeGrapherError::EmbeddingError(format!("Failed to sum mask: {}", e))
-        })?;
+        let sum_mask = attention_mask
+            .sum(1)
+            .map_err(|e| CodeGrapherError::EmbeddingError(format!("Failed to sum mask: {}", e)))?;
 
         // Clamp to avoid division by zero
         let sum_mask = sum_mask.clamp(1e-9, f64::MAX).map_err(|e| {
@@ -204,14 +213,14 @@ impl NomicEmbedder {
         })?;
 
         // Divide by sum of mask
-        let pooled = sum_embeddings.div(&sum_mask).map_err(|e| {
-            CodeGrapherError::EmbeddingError(format!("Failed to divide: {}", e))
-        })?;
+        let pooled = sum_embeddings
+            .div(&sum_mask)
+            .map_err(|e| CodeGrapherError::EmbeddingError(format!("Failed to divide: {}", e)))?;
 
         // Remove batch dimension
-        let pooled = pooled.squeeze(0).map_err(|e| {
-            CodeGrapherError::EmbeddingError(format!("Failed to squeeze: {}", e))
-        })?;
+        let pooled = pooled
+            .squeeze(0)
+            .map_err(|e| CodeGrapherError::EmbeddingError(format!("Failed to squeeze: {}", e)))?;
 
         Ok(pooled)
     }
@@ -233,9 +242,8 @@ impl NomicEmbedder {
         })?;
 
         // Divide by scalar
-        let normalized = (embedding / (norm_val as f64)).map_err(|e| {
-            CodeGrapherError::EmbeddingError(format!("Failed to normalize: {}", e))
-        })?;
+        let normalized = (embedding / (norm_val as f64))
+            .map_err(|e| CodeGrapherError::EmbeddingError(format!("Failed to normalize: {}", e)))?;
 
         Ok(normalized)
     }

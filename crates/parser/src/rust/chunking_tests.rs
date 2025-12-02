@@ -1,14 +1,16 @@
 #[cfg(test)]
 mod tests {
-    use crate::chunker::Chunker;
     use super::super::chunking::RustChunker;
+    use crate::chunker::Chunker;
     use code_grapher_core::ChunkType;
-    use tree_sitter::{Parser as TSParser};
+    use tree_sitter::Parser as TSParser;
     use uuid::Uuid;
 
     fn parse_rust(code: &str) -> tree_sitter::Tree {
         let mut parser = TSParser::new();
-        parser.set_language(&tree_sitter_rust::LANGUAGE.into()).unwrap();
+        parser
+            .set_language(&tree_sitter_rust::LANGUAGE.into())
+            .unwrap();
         parser.parse(code, None).unwrap()
     }
 
@@ -20,9 +22,15 @@ mod tests {
         let func_node = root.named_child(0).unwrap();
 
         let chunker = RustChunker::new(2000);
-        let chunks = chunker.chunk_node(func_node, code, Uuid::new_v4(), 2000).unwrap();
-        
-        assert!(chunks.len() >= 2, "Expected at least 2 chunks, got {}", chunks.len());
+        let chunks = chunker
+            .chunk_node(func_node, code, Uuid::new_v4(), 2000)
+            .unwrap();
+
+        assert!(
+            chunks.len() >= 2,
+            "Expected at least 2 chunks, got {}",
+            chunks.len()
+        );
         assert_eq!(chunks[0].kind, ChunkType::Definition);
         assert!(chunks[1].kind == ChunkType::Block);
     }
@@ -34,14 +42,16 @@ mod tests {
             code.push_str(&format!("    let x{} = {};\n", i, i));
         }
         code.push_str("}\n");
-        
+
         let tree = parse_rust(&code);
         let root = tree.root_node();
         let func_node = root.named_child(0).unwrap();
-        
-        let chunker = RustChunker::new(200); 
-        let chunks = chunker.chunk_node(func_node, &code, Uuid::new_v4(), 200).unwrap();
-        
+
+        let chunker = RustChunker::new(200);
+        let chunks = chunker
+            .chunk_node(func_node, &code, Uuid::new_v4(), 200)
+            .unwrap();
+
         assert!(chunks.len() > 2, "Expected > 2 chunks");
     }
 
@@ -51,10 +61,12 @@ mod tests {
         let tree = parse_rust(code);
         let root = tree.root_node();
         let func_node = root.named_child(0).unwrap();
-        
-        let chunker = RustChunker::new(50); 
-        let chunks = chunker.chunk_node(func_node, code, Uuid::new_v4(), 50).unwrap();
-        
+
+        let chunker = RustChunker::new(50);
+        let chunks = chunker
+            .chunk_node(func_node, code, Uuid::new_v4(), 50)
+            .unwrap();
+
         assert!(chunks.len() > 2, "Expected > 2 chunks for match splitting");
     }
 }

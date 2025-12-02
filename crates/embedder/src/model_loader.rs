@@ -86,7 +86,7 @@ impl Default for ModelQuantization {
 #[derive(Debug, Clone)]
 pub struct EmbeddingModelConfig {
     pub repo_id: String,
-    pub model_file: String,  // safetensors or gguf
+    pub model_file: String, // safetensors or gguf
     pub tokenizer_file: String,
     pub config_file: String,
 }
@@ -128,8 +128,8 @@ impl EmbeddingModelConfig {
         }
     }
 
-    /// BGE-M3 multilingual model (1024 dims, 8192 max tokens)
-    /// Uses FP16 ONNX for optimal ANE performance on Apple Silicon
+    /// BGE-M3 multilingual model (1024 dims, 8192 max tokens) - FP32
+    /// Full precision ONNX (~2.2GB) from BAAI repo
     /// Supports dense, sparse (lexical), and ColBERT embeddings
     pub fn bge_m3() -> Self {
         Self {
@@ -140,13 +140,14 @@ impl EmbeddingModelConfig {
         }
     }
 
-    /// BGE-M3 with FP16 quantization for better ANE performance
-    /// ~1.13GB model size, optimized for Neural Engine
+    /// BGE-M3 with FP16 quantization for optimal ANE performance
+    /// ~1.13GB model size from Xenova/bge-m3 repo (optimized for transformers.js)
+    /// Recommended for Apple Silicon with CoreML
     pub fn bge_m3_fp16() -> Self {
         Self {
-            repo_id: "BAAI/bge-m3".to_string(),
+            repo_id: "Xenova/bge-m3".to_string(),
             model_file: "onnx/model_fp16.onnx".to_string(),
-            tokenizer_file: "tokenizer.json".to_string(),
+            tokenizer_file: "tokenizer.json".to_string(), // in root, not onnx/
             config_file: "config.json".to_string(),
         }
     }
@@ -180,10 +181,9 @@ impl EmbeddingModelLoader {
         debug!("Loading embedding model: {}", config.repo_id);
         debug!("Model file: {}", config.model_file);
 
-        let repo = self.api.repo(Repo::new(
-            config.repo_id.clone(),
-            RepoType::Model,
-        ));
+        let repo = self
+            .api
+            .repo(Repo::new(config.repo_id.clone(), RepoType::Model));
 
         // Download model file
         debug!("Downloading model file: {}", config.model_file);
@@ -233,7 +233,8 @@ impl EmbeddingModelLoader {
                     f
                 } else {
                     // Fallback 2: Try curling it directly
-                    let fallback_path = self.cache_dir
+                    let fallback_path = self
+                        .cache_dir
                         .join(config.repo_id.replace("/", "_"))
                         .join(&config.tokenizer_file);
 
@@ -241,7 +242,10 @@ impl EmbeddingModelLoader {
                         std::fs::create_dir_all(parent).ok();
                     }
 
-                    let url = format!("https://huggingface.co/{}/resolve/main/{}", config.repo_id, config.tokenizer_file);
+                    let url = format!(
+                        "https://huggingface.co/{}/resolve/main/{}",
+                        config.repo_id, config.tokenizer_file
+                    );
                     debug!("Attempting fallback download via curl: {}", url);
 
                     let status = std::process::Command::new("curl")
@@ -257,10 +261,17 @@ impl EmbeddingModelLoader {
                             debug!("Fallback download successful: {:?}", fallback_path);
                             fallback_path
                         } else {
-                            return Err(anyhow::anyhow!("Failed to download tokenizer: {} - {}", config.tokenizer_file, e));
+                            return Err(anyhow::anyhow!(
+                                "Failed to download tokenizer: {} - {}",
+                                config.tokenizer_file,
+                                e
+                            ));
                         }
                     } else {
-                        return Err(anyhow::anyhow!("Failed to execute curl for tokenizer: {}", e));
+                        return Err(anyhow::anyhow!(
+                            "Failed to execute curl for tokenizer: {}",
+                            e
+                        ));
                     }
                 }
             }
@@ -272,8 +283,9 @@ impl EmbeddingModelLoader {
             Ok(path) => path,
             Err(e) => {
                 debug!("hf-hub failed to get config: {}. Checking cache...", e);
-                 // Fallback 2: Try curling it directly
-                let fallback_path = self.cache_dir
+                // Fallback 2: Try curling it directly
+                let fallback_path = self
+                    .cache_dir
                     .join(config.repo_id.replace("/", "_"))
                     .join(&config.config_file);
 
@@ -281,7 +293,10 @@ impl EmbeddingModelLoader {
                     std::fs::create_dir_all(parent).ok();
                 }
 
-                let url = format!("https://huggingface.co/{}/resolve/main/{}", config.repo_id, config.config_file);
+                let url = format!(
+                    "https://huggingface.co/{}/resolve/main/{}",
+                    config.repo_id, config.config_file
+                );
                 debug!("Attempting fallback download via curl: {}", url);
 
                 let status = std::process::Command::new("curl")
@@ -297,10 +312,14 @@ impl EmbeddingModelLoader {
                         debug!("Fallback download successful: {:?}", fallback_path);
                         fallback_path
                     } else {
-                         return Err(anyhow::anyhow!("Failed to download config: {} - {}", config.config_file, e));
+                        return Err(anyhow::anyhow!(
+                            "Failed to download config: {} - {}",
+                            config.config_file,
+                            e
+                        ));
                     }
                 } else {
-                     return Err(anyhow::anyhow!("Failed to execute curl for config: {}", e));
+                    return Err(anyhow::anyhow!("Failed to execute curl for config: {}", e));
                 }
             }
         };
@@ -308,7 +327,6 @@ impl EmbeddingModelLoader {
         debug!("Model files loaded successfully");
 
         Ok((model_path, tokenizer_path, config_path))
-
     }
 
     /// Get the cache directory path
@@ -318,10 +336,9 @@ impl EmbeddingModelLoader {
 
     /// Check if a model is already cached
     pub fn is_cached(&self, config: &EmbeddingModelConfig) -> bool {
-        let repo = self.api.repo(Repo::new(
-            config.repo_id.clone(),
-            RepoType::Model,
-        ));
+        let repo = self
+            .api
+            .repo(Repo::new(config.repo_id.clone(), RepoType::Model));
 
         // Try to get paths without downloading (they'll be cached locally by hf-hub)
         let model_exists = repo.get(&config.model_file).is_ok();
@@ -344,11 +361,26 @@ mod tests {
 
     #[test]
     fn test_quantization_from_str() {
-        assert_eq!(ModelQuantization::from_str("fp32").unwrap(), ModelQuantization::FP32);
-        assert_eq!(ModelQuantization::from_str("fp16").unwrap(), ModelQuantization::FP16);
-        assert_eq!(ModelQuantization::from_str("int8").unwrap(), ModelQuantization::INT8);
-        assert_eq!(ModelQuantization::from_str("q4").unwrap(), ModelQuantization::Q4);
-        assert_eq!(ModelQuantization::from_str("q4f16").unwrap(), ModelQuantization::Q4F16);
+        assert_eq!(
+            ModelQuantization::from_str("fp32").unwrap(),
+            ModelQuantization::FP32
+        );
+        assert_eq!(
+            ModelQuantization::from_str("fp16").unwrap(),
+            ModelQuantization::FP16
+        );
+        assert_eq!(
+            ModelQuantization::from_str("int8").unwrap(),
+            ModelQuantization::INT8
+        );
+        assert_eq!(
+            ModelQuantization::from_str("q4").unwrap(),
+            ModelQuantization::Q4
+        );
+        assert_eq!(
+            ModelQuantization::from_str("q4f16").unwrap(),
+            ModelQuantization::Q4F16
+        );
     }
 
     #[test]
@@ -390,7 +422,8 @@ mod tests {
     #[test]
     fn test_bge_m3_fp16_config() {
         let config = EmbeddingModelConfig::bge_m3_fp16();
-        assert_eq!(config.repo_id, "BAAI/bge-m3");
+        // FP16 version from Xenova repo (optimized for transformers.js)
+        assert_eq!(config.repo_id, "Xenova/bge-m3");
         assert_eq!(config.model_file, "onnx/model_fp16.onnx");
     }
 

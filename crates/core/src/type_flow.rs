@@ -211,19 +211,39 @@ impl TypeExtractor {
     fn infer_type_origin(type_name: &str) -> Option<TypeOrigin> {
         // Python stdlib types
         let python_stdlib = [
-            "int", "str", "float", "bool", "bytes", "list", "dict", "set", "tuple",
-            "List", "Dict", "Set", "Tuple", "Optional", "Union", "Any", "Callable",
-            "Iterable", "Iterator", "Generator", "Sequence", "Mapping",
-            "Type", "TypeVar", "Generic", "Protocol",
+            "int",
+            "str",
+            "float",
+            "bool",
+            "bytes",
+            "list",
+            "dict",
+            "set",
+            "tuple",
+            "List",
+            "Dict",
+            "Set",
+            "Tuple",
+            "Optional",
+            "Union",
+            "Any",
+            "Callable",
+            "Iterable",
+            "Iterator",
+            "Generator",
+            "Sequence",
+            "Mapping",
+            "Type",
+            "TypeVar",
+            "Generic",
+            "Protocol",
         ];
 
         // Rust stdlib types
         let rust_stdlib = [
-            "String", "Vec", "HashMap", "HashSet", "Option", "Result",
-            "Box", "Rc", "Arc", "RefCell", "Cell", "Mutex", "RwLock",
-            "i8", "i16", "i32", "i64", "i128", "isize",
-            "u8", "u16", "u32", "u64", "u128", "usize",
-            "f32", "f64", "bool", "char", "&str",
+            "String", "Vec", "HashMap", "HashSet", "Option", "Result", "Box", "Rc", "Arc",
+            "RefCell", "Cell", "Mutex", "RwLock", "i8", "i16", "i32", "i64", "i128", "isize", "u8",
+            "u16", "u32", "u64", "u128", "usize", "f32", "f64", "bool", "char", "&str",
         ];
 
         let base_name = type_name.split('[').next().unwrap_or(type_name);
@@ -275,10 +295,7 @@ impl TypeFlowAnalyzer {
 
     /// Format type flow analysis for display
     pub fn format_analysis(node: &CodeNode, analysis: &TypeFlowAnalysis) -> String {
-        let mut output = format!(
-            "📊 Type Flow Analysis: {}\n",
-            node.qualified_name
-        );
+        let mut output = format!("📊 Type Flow Analysis: {}\n", node.qualified_name);
         output.push_str(&format!(
             "Location: {}:{}\n\n",
             node.file_path.display(),
@@ -320,10 +337,19 @@ impl TypeFlowAnalyzer {
         // Type transformations summary
         if !analysis.input_types.is_empty() || analysis.output_type.is_some() {
             output.push_str("Type Signature: ");
-            let inputs: Vec<_> = analysis.input_types.iter().map(|t| t.name.as_str()).collect();
-            output.push_str(&format!("({}) -> {}\n",
+            let inputs: Vec<_> = analysis
+                .input_types
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect();
+            output.push_str(&format!(
+                "({}) -> {}\n",
                 inputs.join(", "),
-                analysis.output_type.as_ref().map(|t| t.name.as_str()).unwrap_or("None")
+                analysis
+                    .output_type
+                    .as_ref()
+                    .map(|t| t.name.as_str())
+                    .unwrap_or("None")
             ));
         }
 
@@ -408,7 +434,8 @@ mod tests {
 
     #[test]
     fn test_extract_param_types_python() {
-        let sig = "def process(user: User, count: int, options: Optional[Dict[str, Any]]) -> Result";
+        let sig =
+            "def process(user: User, count: int, options: Optional[Dict[str, Any]]) -> Result";
         let types = TypeExtractor::extract_param_types(sig);
 
         assert_eq!(types.len(), 3);

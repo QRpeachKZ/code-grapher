@@ -110,9 +110,7 @@ impl RerankSignals {
 
         let word_count = words.len();
 
-        let has_conceptual_words = CONCEPTUAL_WORDS
-            .iter()
-            .any(|w| query_lower.contains(w));
+        let has_conceptual_words = CONCEPTUAL_WORDS.iter().any(|w| query_lower.contains(w));
 
         let has_negation = NEGATION_WORDS.iter().any(|w| query_lower.contains(w));
 
@@ -166,9 +164,7 @@ impl RerankSignals {
         // Single word that looks like identifier
         if !trimmed.contains(' ') {
             // snake_case
-            if trimmed.contains('_')
-                && trimmed.chars().all(|c| c.is_alphanumeric() || c == '_')
-            {
+            if trimmed.contains('_') && trimmed.chars().all(|c| c.is_alphanumeric() || c == '_') {
                 return true;
             }
             // camelCase or PascalCase
@@ -313,8 +309,12 @@ mod tests {
 
     #[test]
     fn test_exact_symbol_detection_qualified_names() {
-        assert!(RerankSignals::detect_exact_symbol("module.ClassName.method"));
-        assert!(RerankSignals::detect_exact_symbol("crate::module::function"));
+        assert!(RerankSignals::detect_exact_symbol(
+            "module.ClassName.method"
+        ));
+        assert!(RerankSignals::detect_exact_symbol(
+            "crate::module::function"
+        ));
         assert!(RerankSignals::detect_exact_symbol("api.handlers.process"));
     }
 
@@ -322,7 +322,9 @@ mod tests {
     fn test_not_exact_symbol() {
         assert!(!RerankSignals::detect_exact_symbol("how to calculate tax"));
         assert!(!RerankSignals::detect_exact_symbol("find user service"));
-        assert!(!RerankSignals::detect_exact_symbol("error handling pattern"));
+        assert!(!RerankSignals::detect_exact_symbol(
+            "error handling pattern"
+        ));
     }
 
     #[test]
@@ -413,7 +415,8 @@ mod tests {
     #[test]
     fn test_word_count_affects_score() {
         let short = RerankSignals::analyze("test");
-        let long = RerankSignals::analyze("find the function that handles user authentication flow");
+        let long =
+            RerankSignals::analyze("find the function that handles user authentication flow");
 
         assert!(
             long.score > short.score,

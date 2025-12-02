@@ -1,6 +1,6 @@
+use super::traits::Reranker;
 use async_trait::async_trait;
 use code_grapher_core::{Result, SearchResult};
-use super::traits::Reranker;
 
 /// Mock reranker for testing the pipeline
 ///
@@ -202,10 +202,7 @@ mod tests {
             create_test_result("unrelated", "myapp.unrelated", 0.7),
         ];
 
-        let reranked = reranker
-            .rerank("calculate", candidates, 3)
-            .await
-            .unwrap();
+        let reranked = reranker.rerank("calculate", candidates, 3).await.unwrap();
 
         // Both calculate functions should rank higher than unrelated
         assert!(reranked[0].node.name.contains("calculate"));

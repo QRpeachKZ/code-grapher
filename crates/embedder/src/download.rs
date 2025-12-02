@@ -1,11 +1,10 @@
 /// Model download and caching from HuggingFace Hub
 ///
 /// Downloads ONNX models and tokenizers, with caching in ~/.cache/huggingface/
-
-use code_grapher_core::{Result, CodeGrapherError, HardwareProfile};
-use std::path::{Path, PathBuf};
+use code_grapher_core::{CodeGrapherError, HardwareProfile, Result};
 use std::fs;
-use tracing::{info, debug};
+use std::path::{Path, PathBuf};
+use tracing::{debug, info};
 
 use crate::profiles::{EmbedderConfig, HardwareProfileExt};
 
@@ -46,18 +45,22 @@ impl ModelDownloader {
         })?;
 
         // Download model file (ONNX)
-        let model_path = self.download_file(
-            &config.model_id,
-            "onnx/model.onnx",
-            &model_dir.join("model.onnx"),
-        ).await?;
+        let model_path = self
+            .download_file(
+                &config.model_id,
+                "onnx/model.onnx",
+                &model_dir.join("model.onnx"),
+            )
+            .await?;
 
         // Download tokenizer
-        let tokenizer_path = self.download_file(
-            &config.model_id,
-            "tokenizer.json",
-            &model_dir.join("tokenizer.json"),
-        ).await?;
+        let tokenizer_path = self
+            .download_file(
+                &config.model_id,
+                "tokenizer.json",
+                &model_dir.join("tokenizer.json"),
+            )
+            .await?;
 
         info!("Model downloaded successfully to: {:?}", model_dir);
 
@@ -110,9 +113,8 @@ impl ModelDownloader {
         })?;
 
         // Write to file
-        fs::write(dest_path, &bytes).map_err(|e| {
-            CodeGrapherError::StorageError(format!("Failed to write file: {}", e))
-        })?;
+        fs::write(dest_path, &bytes)
+            .map_err(|e| CodeGrapherError::StorageError(format!("Failed to write file: {}", e)))?;
 
         info!("Downloaded {} ({} bytes)", file_name, bytes.len());
 
@@ -213,7 +215,9 @@ mod tests {
         let downloader = ModelDownloader::new().unwrap();
         let model_dir = downloader.get_model_dir("jinaai/jina-embeddings-v3");
 
-        assert!(model_dir.to_string_lossy().contains("jinaai--jina-embeddings-v3"));
+        assert!(model_dir
+            .to_string_lossy()
+            .contains("jinaai--jina-embeddings-v3"));
     }
 
     #[test]

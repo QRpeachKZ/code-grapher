@@ -6,6 +6,7 @@ use code_grapher_retriever::{
 };
 use regex::Regex;
 use serde_json::{json, Value};
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::debug;
@@ -13,6 +14,7 @@ use uuid::Uuid;
 
 use crate::call_graph::{CallDirection, CallGraphVisualizer, GraphStyle};
 use crate::dead_code::DeadCodeDetector;
+use crate::integration_tools::IntegrationToolRegistry;
 use crate::project_manager::ProjectManager;
 use crate::protocol::{ToolDefinition, ToolResult};
 use crate::search_formatter::{SearchFormatter, SearchParams};
@@ -23,6 +25,8 @@ pub struct ToolRegistry {
     project_registry: Arc<RwLock<ProjectRegistry>>,
     // Primary multi-project manager
     project_manager: Arc<ProjectManager>,
+    // Optional integration tools (for HTTP integration detection)
+    integration_tools: Option<IntegrationToolRegistry>,
 }
 
 impl ToolRegistry {
@@ -36,6 +40,47 @@ impl ToolRegistry {
             embedder,
             project_registry,
             project_manager,
+            integration_tools: None,
+        }
+    }
+
+    /// Create ToolRegistry with HTTP integration tools enabled.
+    ///
+    /// # Arguments
+    ///
+    /// * `embedder` - Embedding model
+    /// * `project_manager` - Project manager
+    /// * `project_registry` - Project registry
+    /// * `data_dir` - Global data directory for integration store
+    pub async fn with_integration_tools(
+        embedder: Arc<dyn Embedder>,
+        project_manager: Arc<ProjectManager>,
+        project_registry: Arc<RwLock<ProjectRegistry>>,
+        data_dir: PathBuf,
+    ) -> Result<Self> {
+        let integration_tools =
+            IntegrationToolRegistry::from_data_dir(data_dir, Arc::clone(&project_registry)).await?;
+
+        Ok(Self {
+            embedder,
+            project_registry,
+            project_manager,
+            integration_tools: Some(integration_tools),
+        })
+    }
+
+    /// Create ToolRegistry with a pre-configured IntegrationToolRegistry.
+    pub fn with_integration_registry(
+        embedder: Arc<dyn Embedder>,
+        project_manager: Arc<ProjectManager>,
+        project_registry: Arc<RwLock<ProjectRegistry>>,
+        integration_tools: IntegrationToolRegistry,
+    ) -> Self {
+        Self {
+            embedder,
+            project_registry,
+            project_manager,
+            integration_tools: Some(integration_tools),
         }
     }
 
@@ -44,7 +89,9 @@ impl ToolRegistry {
     /// Instead of returning a cryptic error, this provides guidance on:
     /// - How to index a project
     /// - How to select from available projects
-    async fn require_project(&self) -> std::result::Result<crate::project_manager::LoadedProject, ToolResult> {
+    async fn require_project(
+        &self,
+    ) -> std::result::Result<crate::project_manager::LoadedProject, ToolResult> {
         match self.project_manager.get_current_loaded().await {
             Ok(project) => Ok(project),
             Err(_) => {
@@ -63,7 +110,10 @@ impl ToolRegistry {
                 } else {
                     msg.push_str("Available projects:\n");
                     for project in projects.iter().take(5) {
-                        msg.push_str(&format!("  • {} ({} nodes)\n", project.name, project.node_count));
+                        msg.push_str(&format!(
+                            "  • {} ({} nodes)\n",
+                            project.name, project.node_count
+                        ));
                     }
                     if projects.len() > 5 {
                         msg.push_str(&format!("  ... and {} more\n", projects.len() - 5));
@@ -78,7 +128,7 @@ impl ToolRegistry {
     }
 
     pub fn list_tools(&self) -> Vec<ToolDefinition> {
-        vec![
+        let mut tools = vec![
             self.get_status_tool(),
             self.list_projects_tool(),
             self.select_project_tool(),
@@ -96,7 +146,14 @@ impl ToolRegistry {
             self.get_dependencies_tool(),
             self.get_context7_card_tool(),
             self.find_dead_code_tool(),
-        ]
+        ];
+
+        // Add integration tools if available
+        if let Some(ref integration_tools) = self.integration_tools {
+            tools.extend(integration_tools.list_tools());
+        }
+
+        tools
     }
 
     fn get_status_tool(&self) -> ToolDefinition {
@@ -312,7 +369,9 @@ Use this after search_code(detail="minimal") to get full source for specific sym
     fn get_related_tool(&self) -> ToolDefinition {
         ToolDefinition {
             name: "get_related".to_string(),
-            description: "Get the dependency graph around a symbol (callers, callees, parent class/module)".to_string(),
+            description:
+                "Get the dependency graph around a symbol (callers, callees, parent class/module)"
+                    .to_string(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -600,7 +659,8 @@ Example usage:
     fn find_dead_code_tool(&self) -> ToolDefinition {
         ToolDefinition {
             name: "find_dead_code".to_string(),
-            description: r#"Find potentially unused functions and methods (dead code) in the project.
+            description:
+                r#"Find potentially unused functions and methods (dead code) in the project.
 
 Uses call graph analysis to identify code with no incoming calls.
 
@@ -620,7 +680,7 @@ Automatically excludes:
 Example:
 - find_dead_code() - find high-confidence dead code
 - find_dead_code(confidence="medium", limit=20)"#
-                .to_string(),
+                    .to_string(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -654,6 +714,20 @@ Example:
     }
 
     pub async fn execute_tool(&self, name: &str, params: Value) -> Result<ToolResult> {
+        // Check if this is an integration tool first
+        if let Some(ref integration_tools) = self.integration_tools {
+            if matches!(
+                name,
+                "list_integrations"
+                    | "get_api_consumers"
+                    | "get_api_provider"
+                    | "analyze_api_impact"
+                    | "get_service_graph"
+            ) {
+                return integration_tools.execute_tool(name, params).await;
+            }
+        }
+
         match name {
             "get_status" => self.get_status(params).await,
             "list_projects" => self.list_projects(params).await,
@@ -683,9 +757,9 @@ Example:
 
         // Check current working directory
         let cwd = std::env::current_dir().ok();
-        let cwd_project = cwd.as_ref().and_then(|dir| {
-            projects.iter().find(|p| p.root_path == *dir)
-        });
+        let cwd_project = cwd
+            .as_ref()
+            .and_then(|dir| projects.iter().find(|p| p.root_path == *dir));
 
         // Check if we have a selected project
         let current_project = self.project_manager.get_current_loaded().await.ok();
@@ -697,7 +771,10 @@ Example:
         if let Some(ref loaded) = current_project {
             output.push_str(&format!("✓ Active project: {}\n", loaded.info.name));
             output.push_str(&format!("  Path: {}\n", loaded.info.root_path.display()));
-            output.push_str(&format!("  Nodes: {} | Edges: {}\n\n", loaded.info.node_count, loaded.info.edge_count));
+            output.push_str(&format!(
+                "  Nodes: {} | Edges: {}\n\n",
+                loaded.info.node_count, loaded.info.edge_count
+            ));
         } else {
             output.push_str("✗ No project selected\n\n");
         }
@@ -705,9 +782,15 @@ Example:
         // Current directory status
         if let Some(ref dir) = cwd {
             if cwd_project.is_some() {
-                output.push_str(&format!("📁 Current directory is indexed: {}\n", dir.display()));
+                output.push_str(&format!(
+                    "📁 Current directory is indexed: {}\n",
+                    dir.display()
+                ));
             } else {
-                output.push_str(&format!("📁 Current directory not indexed: {}\n", dir.display()));
+                output.push_str(&format!(
+                    "📁 Current directory not indexed: {}\n",
+                    dir.display()
+                ));
                 output.push_str("   Run: code-grapher index\n");
             }
         }
@@ -718,20 +801,29 @@ Example:
 
         if project_count == 0 {
             output.push_str("\n💡 Quick start:\n");
-            output.push_str("   1. Index a project: code-grapher index --project /path/to/project\n");
+            output
+                .push_str("   1. Index a project: code-grapher index --project /path/to/project\n");
             output.push_str("   2. Select it: select_project({\"project_name\": \"name\"})\n");
             output.push_str("   3. Search: search_code({\"query\": \"your search\"})\n");
         } else if current_project.is_none() {
             output.push_str("\n💡 Select a project to begin:\n");
             for p in projects.iter().take(3) {
-                output.push_str(&format!("   select_project({{\"project_name\": \"{}\"}})\n", p.name));
+                output.push_str(&format!(
+                    "   select_project({{\"project_name\": \"{}\"}})\n",
+                    p.name
+                ));
             }
             if project_count > 3 {
-                output.push_str(&format!("   ... and {} more (use list_projects)\n", project_count - 3));
+                output.push_str(&format!(
+                    "   ... and {} more (use list_projects)\n",
+                    project_count - 3
+                ));
             }
         } else {
             output.push_str("\n💡 Ready to search:\n");
-            output.push_str("   search_code({\"query\": \"your search\", \"detail\": \"minimal\"})\n");
+            output.push_str(
+                "   search_code({\"query\": \"your search\", \"detail\": \"minimal\"})\n",
+            );
         }
 
         Ok(ToolResult::success(output))
@@ -750,7 +842,12 @@ Example:
         let mut output = format!("Found {} indexed projects:\n\n", projects.len());
 
         for (i, project) in projects.iter().enumerate() {
-            output.push_str(&format!("{}. {} (ID: {})\n", i + 1, project.name, project.id));
+            output.push_str(&format!(
+                "{}. {} (ID: {})\n",
+                i + 1,
+                project.name,
+                project.id
+            ));
 
             if !project.aliases.is_empty() {
                 output.push_str(&format!("   Aliases: {}\n", project.aliases.join(", ")));
@@ -769,11 +866,11 @@ Example:
     }
 
     async fn select_project(&self, params: Value) -> Result<ToolResult> {
-        let project_name = params["project_name"]
-            .as_str()
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::McpError("Missing project_name parameter".to_string())
-            })?;
+        let project_name = params["project_name"].as_str().ok_or_else(|| {
+            code_grapher_core::CodeGrapherError::McpError(
+                "Missing project_name parameter".to_string(),
+            )
+        })?;
 
         // Use ProjectManager for selection with fuzzy matching
         match self.project_manager.select_project(project_name).await {
@@ -804,9 +901,14 @@ Example:
                 let mut output = format!("✗ Could not select project: {}\n\n", e);
                 output.push_str("Available projects:\n");
                 for project in available {
-                    output.push_str(&format!("  - {} (aliases: {})\n",
+                    output.push_str(&format!(
+                        "  - {} (aliases: {})\n",
                         project.name,
-                        if project.aliases.is_empty() { "none".to_string() } else { project.aliases.join(", ") }
+                        if project.aliases.is_empty() {
+                            "none".to_string()
+                        } else {
+                            project.aliases.join(", ")
+                        }
                     ));
                 }
                 Ok(ToolResult::error(output))
@@ -843,22 +945,16 @@ Example:
                 search_params.rerank
             );
 
-            let hybrid = HybridSearch::new(
-                self.embedder.as_ref(),
-                &*vector_store,
-                &*text_store,
-            );
+            let hybrid = HybridSearch::new(self.embedder.as_ref(), &*vector_store, &*text_store);
 
             // Use SimplePipeline for now (reranking support can be enabled later when CandleReranker is stable)
             // The decision logic still runs to provide feedback
-            let decision = RerankDecision::decide(
-                search_params.rerank,
-                &search_params.query,
-                search_params.k,
-            );
+            let decision =
+                RerankDecision::decide(search_params.rerank, &search_params.query, search_params.k);
 
             let simple = SimplePipeline::new(&hybrid);
-            let (search_results, mut feedback) = simple.search(&search_params.query, fetch_k).await?;
+            let (search_results, mut feedback) =
+                simple.search(&search_params.query, fetch_k).await?;
 
             // Update feedback with the actual strategy decision info
             feedback.strategy = decision.strategy.as_str().to_string();
@@ -884,19 +980,13 @@ Example:
             (results, Some(feedback))
         } else {
             debug!("Using vector-only search (text store not available)");
-            let retriever = GraphEnhancedRetriever::new(
-                self.embedder.as_ref(),
-                &*vector_store,
-                &*graph_store,
-            );
+            let retriever =
+                GraphEnhancedRetriever::new(self.embedder.as_ref(), &*vector_store, &*graph_store);
             let results = retriever.retrieve(&search_params.query, fetch_k).await?;
 
             // Still compute decision info for feedback
-            let decision = RerankDecision::decide(
-                search_params.rerank,
-                &search_params.query,
-                search_params.k,
-            );
+            let decision =
+                RerankDecision::decide(search_params.rerank, &search_params.query, search_params.k);
 
             let feedback = RetrievalFeedback {
                 reranked: false,
@@ -922,7 +1012,8 @@ Example:
         };
 
         // Format results with the formatter (handles filtering, budget, etc.)
-        let response = SearchFormatter::format_results_with_feedback(&results, &search_params, feedback);
+        let response =
+            SearchFormatter::format_results_with_feedback(&results, &search_params, feedback);
 
         // Convert to human-readable text output
         let output = response.to_text(&loaded_project.info.name, &search_params.query);
@@ -1034,11 +1125,9 @@ Example:
     }
 
     async fn get_callers(&self, params: Value) -> Result<ToolResult> {
-        let symbol = params["symbol"]
-            .as_str()
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
-            })?;
+        let symbol = params["symbol"].as_str().ok_or_else(|| {
+            code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
+        })?;
 
         let max_results = params["max_results"].as_u64().unwrap_or(10) as usize;
 
@@ -1056,10 +1145,8 @@ Example:
         let node = all_nodes
             .iter()
             .find(|n| n.name == symbol || n.qualified_name == symbol)
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::SymbolNotFound {
-                    symbol: symbol.to_string(),
-                }
+            .ok_or_else(|| code_grapher_core::CodeGrapherError::SymbolNotFound {
+                symbol: symbol.to_string(),
             })?;
 
         // Get callers (incoming Calls edges)
@@ -1069,7 +1156,10 @@ Example:
             Some(code_grapher_core::EdgeKind::Calls),
         );
 
-        let mut output = format!("📞 Callers of {} in project: {}\n", node.qualified_name, loaded_project.info.name);
+        let mut output = format!(
+            "📞 Callers of {} in project: {}\n",
+            node.qualified_name, loaded_project.info.name
+        );
         output.push_str(&format!("Found {} callers:\n\n", caller_ids.len()));
 
         for (i, caller_id) in caller_ids.iter().take(max_results).enumerate() {
@@ -1088,11 +1178,9 @@ Example:
     }
 
     async fn get_callees(&self, params: Value) -> Result<ToolResult> {
-        let symbol = params["symbol"]
-            .as_str()
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
-            })?;
+        let symbol = params["symbol"].as_str().ok_or_else(|| {
+            code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
+        })?;
 
         let max_results = params["max_results"].as_u64().unwrap_or(10) as usize;
 
@@ -1110,10 +1198,8 @@ Example:
         let node = all_nodes
             .iter()
             .find(|n| n.name == symbol || n.qualified_name == symbol)
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::SymbolNotFound {
-                    symbol: symbol.to_string(),
-                }
+            .ok_or_else(|| code_grapher_core::CodeGrapherError::SymbolNotFound {
+                symbol: symbol.to_string(),
             })?;
 
         // Get callees (outgoing Calls edges)
@@ -1123,7 +1209,10 @@ Example:
             Some(code_grapher_core::EdgeKind::Calls),
         );
 
-        let mut output = format!("📤 Callees of {} in project: {}\n", node.qualified_name, loaded_project.info.name);
+        let mut output = format!(
+            "📤 Callees of {} in project: {}\n",
+            node.qualified_name, loaded_project.info.name
+        );
         output.push_str(&format!("Found {} callees:\n\n", callee_ids.len()));
 
         for (i, callee_id) in callee_ids.iter().take(max_results).enumerate() {
@@ -1142,11 +1231,9 @@ Example:
     }
 
     async fn get_related(&self, params: Value) -> Result<ToolResult> {
-        let symbol = params["symbol"]
-            .as_str()
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
-            })?;
+        let symbol = params["symbol"].as_str().ok_or_else(|| {
+            code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
+        })?;
 
         let depth = params["depth"].as_u64().unwrap_or(1) as usize;
         let include_source = params["include_source"].as_bool().unwrap_or(false);
@@ -1164,17 +1251,22 @@ Example:
         let node = all_nodes
             .iter()
             .find(|n| n.name == symbol || n.qualified_name == symbol)
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::SymbolNotFound {
-                    symbol: symbol.to_string(),
-                }
+            .ok_or_else(|| code_grapher_core::CodeGrapherError::SymbolNotFound {
+                symbol: symbol.to_string(),
             })?;
 
         // Get subgraph
         let subgraph = graph_store.traverse(node.id, depth.min(3), Direction::Both);
 
-        let mut output = format!("🔗 Related symbols for {} in project: {} (depth {})\n\n", node.qualified_name, loaded_project.info.name, depth);
-        output.push_str(&format!("Found {} nodes and {} edges\n\n", subgraph.nodes.len(), subgraph.edges.len()));
+        let mut output = format!(
+            "🔗 Related symbols for {} in project: {} (depth {})\n\n",
+            node.qualified_name, loaded_project.info.name, depth
+        );
+        output.push_str(&format!(
+            "Found {} nodes and {} edges\n\n",
+            subgraph.nodes.len(),
+            subgraph.edges.len()
+        ));
 
         output.push_str("Nodes:\n");
         for (i, n) in subgraph.nodes.iter().enumerate() {
@@ -1215,11 +1307,9 @@ Example:
     }
 
     async fn get_call_graph(&self, params: Value) -> Result<ToolResult> {
-        let symbol = params["symbol"]
-            .as_str()
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
-            })?;
+        let symbol = params["symbol"].as_str().ok_or_else(|| {
+            code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
+        })?;
 
         let direction_str = params["direction"].as_str().unwrap_or("outgoing");
         let depth = params["depth"].as_u64().unwrap_or(2) as usize;
@@ -1245,22 +1335,19 @@ Example:
         let node = all_nodes
             .iter()
             .find(|n| n.name == symbol || n.qualified_name == symbol)
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::SymbolNotFound {
-                    symbol: symbol.to_string(),
-                }
+            .ok_or_else(|| code_grapher_core::CodeGrapherError::SymbolNotFound {
+                symbol: symbol.to_string(),
             })?;
 
         // Build call graph
-        let call_graph = CallGraphVisualizer::build_call_graph(
-            &*graph_store,
-            node.id,
-            direction,
-            depth,
-        );
+        let call_graph =
+            CallGraphVisualizer::build_call_graph(&*graph_store, node.id, direction, depth);
 
         let Some(call_graph) = call_graph else {
-            return Ok(ToolResult::error(format!("Could not build call graph for {}", symbol)));
+            return Ok(ToolResult::error(format!(
+                "Could not build call graph for {}",
+                symbol
+            )));
         };
 
         // Get stats
@@ -1269,8 +1356,7 @@ Example:
         // Build output
         let mut output = format!(
             "📊 Call Graph for {} (project: {})\n",
-            node.qualified_name,
-            loaded_project.info.name
+            node.qualified_name, loaded_project.info.name
         );
         output.push_str(&format!(
             "Direction: {:?}, Depth: {}, Style: {:?}\n",
@@ -1282,17 +1368,19 @@ Example:
         ));
 
         // Render the graph
-        output.push_str(&CallGraphVisualizer::render(&call_graph, style, show_location));
+        output.push_str(&CallGraphVisualizer::render(
+            &call_graph,
+            style,
+            show_location,
+        ));
 
         Ok(ToolResult::success(output))
     }
 
     async fn find_similar_code(&self, params: Value) -> Result<ToolResult> {
-        let symbol = params["symbol"]
-            .as_str()
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
-            })?;
+        let symbol = params["symbol"].as_str().ok_or_else(|| {
+            code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
+        })?;
 
         let threshold_str = params["threshold"].as_str().unwrap_or("high");
         let limit = params["limit"].as_u64().unwrap_or(10) as usize;
@@ -1317,10 +1405,8 @@ Example:
         let node = all_nodes
             .iter()
             .find(|n| n.name == symbol || n.qualified_name == symbol)
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::SymbolNotFound {
-                    symbol: symbol.to_string(),
-                }
+            .ok_or_else(|| code_grapher_core::CodeGrapherError::SymbolNotFound {
+                symbol: symbol.to_string(),
             })?;
 
         // Generate embedding for the target node
@@ -1337,21 +1423,20 @@ Example:
         }
 
         // Format output
-        let output = SimilarityDetector::<code_grapher_storage::LanceDbVectorStore>::format_similar_to(
-            node,
-            &similar,
-            include_source,
-        );
+        let output =
+            SimilarityDetector::<code_grapher_storage::LanceDbVectorStore>::format_similar_to(
+                node,
+                &similar,
+                include_source,
+            );
 
         Ok(ToolResult::success(output))
     }
 
     async fn analyze_types(&self, params: Value) -> Result<ToolResult> {
-        let symbol = params["symbol"]
-            .as_str()
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
-            })?;
+        let symbol = params["symbol"].as_str().ok_or_else(|| {
+            code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
+        })?;
 
         // Get current project from ProjectManager (with graceful error)
         let loaded_project = match self.require_project().await {
@@ -1366,10 +1451,8 @@ Example:
         let node = all_nodes
             .iter()
             .find(|n| n.name == symbol || n.qualified_name == symbol)
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::SymbolNotFound {
-                    symbol: symbol.to_string(),
-                }
+            .ok_or_else(|| code_grapher_core::CodeGrapherError::SymbolNotFound {
+                symbol: symbol.to_string(),
             })?;
 
         // Analyze types
@@ -1382,11 +1465,9 @@ Example:
     }
 
     async fn analyze_impact(&self, params: Value) -> Result<ToolResult> {
-        let symbol = params["symbol"]
-            .as_str()
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
-            })?;
+        let symbol = params["symbol"].as_str().ok_or_else(|| {
+            code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
+        })?;
 
         let depth = params["depth"].as_u64().unwrap_or(2) as usize;
         let depth = depth.clamp(1, 5);
@@ -1404,21 +1485,18 @@ Example:
         let node = all_nodes
             .iter()
             .find(|n| n.name == symbol || n.qualified_name == symbol)
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::SymbolNotFound {
-                    symbol: symbol.to_string(),
-                }
+            .ok_or_else(|| code_grapher_core::CodeGrapherError::SymbolNotFound {
+                symbol: symbol.to_string(),
             })?;
 
         // Analyze impact
-        let analysis = code_grapher_core::ImpactAnalyzer::analyze(
-            &*graph_store,
-            node.id,
-            depth,
-        );
+        let analysis = code_grapher_core::ImpactAnalyzer::analyze(&*graph_store, node.id, depth);
 
         let Some(analysis) = analysis else {
-            return Ok(ToolResult::error(format!("Could not analyze impact for {}", symbol)));
+            return Ok(ToolResult::error(format!(
+                "Could not analyze impact for {}",
+                symbol
+            )));
         };
 
         // Format output
@@ -1428,11 +1506,9 @@ Example:
     }
 
     async fn get_file_structure(&self, params: Value) -> Result<ToolResult> {
-        let path = params["path"]
-            .as_str()
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::McpError("Missing path parameter".to_string())
-            })?;
+        let path = params["path"].as_str().ok_or_else(|| {
+            code_grapher_core::CodeGrapherError::McpError("Missing path parameter".to_string())
+        })?;
 
         let include_source = params["include_source"].as_bool().unwrap_or(false);
 
@@ -1456,7 +1532,10 @@ Example:
         // Sort by line number
         nodes.sort_by_key(|n| n.span.start_line);
 
-        let mut output = format!("📄 Structure of {} in project: {}\n\n", path, loaded_project.info.name);
+        let mut output = format!(
+            "📄 Structure of {} in project: {}\n\n",
+            path, loaded_project.info.name
+        );
 
         for node in nodes {
             let indent = match node.kind {
@@ -1478,7 +1557,11 @@ Example:
             if include_source {
                 let lang = detect_language_from_path(&node.file_path);
                 output.push_str(&format!("{}```{}\n", indent, lang));
-                output.push_str(&format!("{}{}\n", indent, node.source_code.replace('\n', &format!("\n{}", indent))));
+                output.push_str(&format!(
+                    "{}{}\n",
+                    indent,
+                    node.source_code.replace('\n', &format!("\n{}", indent))
+                ));
                 output.push_str(&format!("{}```\n", indent));
             }
         }
@@ -1541,11 +1624,9 @@ Example:
     }
 
     async fn get_dependencies(&self, params: Value) -> Result<ToolResult> {
-        let symbol = params["symbol"]
-            .as_str()
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
-            })?;
+        let symbol = params["symbol"].as_str().ok_or_else(|| {
+            code_grapher_core::CodeGrapherError::McpError("Missing symbol parameter".to_string())
+        })?;
 
         // Get current project from ProjectManager (with graceful error)
         let loaded_project = match self.require_project().await {
@@ -1560,44 +1641,46 @@ Example:
         let node = all_nodes
             .iter()
             .find(|n| n.name == symbol || n.qualified_name == symbol)
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::SymbolNotFound {
-                    symbol: symbol.to_string(),
-                }
+            .ok_or_else(|| code_grapher_core::CodeGrapherError::SymbolNotFound {
+                symbol: symbol.to_string(),
             })?;
 
         // Try to read file content for analysis
         let file_content = if node.file_path.exists() {
-             std::fs::read_to_string(&node.file_path).unwrap_or_default()
+            std::fs::read_to_string(&node.file_path).unwrap_or_default()
         } else {
-             String::new()
+            String::new()
         };
 
         let dependencies = analyze_dependencies(node, &file_content);
 
-        let mut output = format!("📦 Dependencies for {} in project: {}\n", node.qualified_name, loaded_project.info.name);
-        
+        let mut output = format!(
+            "📦 Dependencies for {} in project: {}\n",
+            node.qualified_name, loaded_project.info.name
+        );
+
         if dependencies.is_empty() {
             output.push_str("\nNo external dependencies detected.\n");
         } else {
             output.push_str(&format!("\nFound {} dependencies:\n\n", dependencies.len()));
-            
+
             for dep in dependencies {
                 output.push_str(&format!("- **{}**", dep.library));
                 if let Some(v) = &dep.version {
                     output.push_str(&format!(" (v{})", v));
                 }
                 output.push_str("\n");
-                
+
                 output.push_str(&format!("  Imports: {}\n", dep.imports.join(", ")));
-                
-                let usages: Vec<String> = dep.usage_types.iter().map(|u| format!("{:?}", u)).collect();
+
+                let usages: Vec<String> =
+                    dep.usage_types.iter().map(|u| format!("{:?}", u)).collect();
                 output.push_str(&format!("  Usage: {}\n", usages.join(", ")));
-                
+
                 if let Some(url) = &dep.doc_url {
                     output.push_str(&format!("  Docs: {}\n", url));
                 }
-                
+
                 if let Some(cid) = &dep.context7_id {
                     output.push_str(&format!("  Context7 ID: {}\n", cid));
                 }
@@ -1609,33 +1692,34 @@ Example:
     }
 
     async fn get_context7_card(&self, params: Value) -> Result<ToolResult> {
-        let id_or_lib = params["context7_id"]
-            .as_str()
-            .ok_or_else(|| {
-                code_grapher_core::CodeGrapherError::McpError("Missing context7_id parameter".to_string())
-            })?;
+        let id_or_lib = params["context7_id"].as_str().ok_or_else(|| {
+            code_grapher_core::CodeGrapherError::McpError(
+                "Missing context7_id parameter".to_string(),
+            )
+        })?;
 
         let language = params["language"].as_str();
 
         // Parse or infer ID
         let (library, lang, id) = if id_or_lib.starts_with('/') {
-             // Assume format /lang_manager/lib
-             let parts: Vec<&str> = id_or_lib.split('/').collect();
-             if parts.len() >= 3 {
-                 let l = match parts[1] {
-                     "pypi" => "python",
-                     "crates" => "rust",
-                     "npm" => "javascript",
-                     _ => "unknown"
-                 };
-                 (parts[2], l, id_or_lib.to_string())
-             } else {
-                 (id_or_lib, "unknown", id_or_lib.to_string())
-             }
+            // Assume format /lang_manager/lib
+            let parts: Vec<&str> = id_or_lib.split('/').collect();
+            if parts.len() >= 3 {
+                let l = match parts[1] {
+                    "pypi" => "python",
+                    "crates" => "rust",
+                    "npm" => "javascript",
+                    _ => "unknown",
+                };
+                (parts[2], l, id_or_lib.to_string())
+            } else {
+                (id_or_lib, "unknown", id_or_lib.to_string())
+            }
         } else {
-             let l = language.unwrap_or("unknown");
-             let id = DependencyInfo::infer_context7_id(id_or_lib, l).unwrap_or_else(|| format!("/unknown/{}", id_or_lib));
-             (id_or_lib, l, id)
+            let l = language.unwrap_or("unknown");
+            let id = DependencyInfo::infer_context7_id(id_or_lib, l)
+                .unwrap_or_else(|| format!("/unknown/{}", id_or_lib));
+            (id_or_lib, l, id)
         };
 
         let doc_url = DependencyInfo::infer_doc_url(library, lang);
@@ -1643,7 +1727,7 @@ Example:
         let mut output = format!("🏷️ Context7 Card: {}\n\n", id);
         output.push_str(&format!("Library: {}\n", library));
         output.push_str(&format!("Language: {}\n", lang));
-        
+
         if let Some(url) = doc_url {
             output.push_str(&format!("Documentation: {}\n", url));
         }
@@ -1672,19 +1756,11 @@ Example:
         let graph_store = loaded_project.graph_store.read().await;
 
         // Run dead code detection
-        let result = DeadCodeDetector::find_dead_code(
-            &*graph_store,
-            kind,
-            confidence,
-            include_tests,
-            limit,
-        );
+        let result =
+            DeadCodeDetector::find_dead_code(&*graph_store, kind, confidence, include_tests, limit);
 
         // Format output
-        let mut output = format!(
-            "🔍 Dead Code Analysis for {}\n\n",
-            loaded_project.info.name
-        );
+        let mut output = format!("🔍 Dead Code Analysis for {}\n\n", loaded_project.info.name);
         output.push_str(&format!(
             "Analyzed: {} functions/methods\n",
             result.total_analyzed
@@ -1749,7 +1825,10 @@ Example:
     }
 }
 
-fn analyze_dependencies(node: &code_grapher_core::CodeNode, file_content: &str) -> Vec<DependencyInfo> {
+fn analyze_dependencies(
+    node: &code_grapher_core::CodeNode,
+    file_content: &str,
+) -> Vec<DependencyInfo> {
     let lang = detect_language_from_path(&node.file_path);
     let mut deps = Vec::new();
     let mut added_libs = std::collections::HashSet::new();
@@ -1758,7 +1837,7 @@ fn analyze_dependencies(node: &code_grapher_core::CodeNode, file_content: &str) 
         // Regex for "import x" or "from x import y"
         // Captures: 1=from_lib, 2=import_lib
         let import_re = Regex::new(r"(?m)^(?:from\s+([a-zA-Z0-9_]+)(?:\.[a-zA-Z0-9_]+)*\s+import\s+.*|import\s+([a-zA-Z0-9_]+))").unwrap();
-        
+
         for cap in import_re.captures_iter(file_content) {
             let lib = if let Some(m) = cap.get(1) {
                 m.as_str()
@@ -1767,9 +1846,24 @@ fn analyze_dependencies(node: &code_grapher_core::CodeNode, file_content: &str) 
             } else {
                 continue;
             };
-            
+
             // Filter standard library (heuristic - not exhaustive)
-            if matches!(lib, "os" | "sys" | "typing" | "collections" | "datetime" | "json" | "math" | "re" | "time" | "abc" | "functools" | "itertools" | "logging" | "pathlib") {
+            if matches!(
+                lib,
+                "os" | "sys"
+                    | "typing"
+                    | "collections"
+                    | "datetime"
+                    | "json"
+                    | "math"
+                    | "re"
+                    | "time"
+                    | "abc"
+                    | "functools"
+                    | "itertools"
+                    | "logging"
+                    | "pathlib"
+            ) {
                 continue;
             }
 
@@ -1777,29 +1871,31 @@ fn analyze_dependencies(node: &code_grapher_core::CodeNode, file_content: &str) 
             // Or if it's a common alias usage (e.g. pd, np) - harder to detect without parsing aliases
             // We just check if lib name is in source
             if !added_libs.contains(lib) && node.source_code.contains(lib) {
-                 deps.push(DependencyInfo {
+                deps.push(DependencyInfo {
                     library: lib.to_string(),
                     version: None,
-                    imports: vec![lib.to_string()], 
+                    imports: vec![lib.to_string()],
                     usage_types: vec![UsageType::DirectCall], // Assuming direct call/usage
                     doc_url: DependencyInfo::infer_doc_url(lib, "python"),
                     package_url: None,
                     context7_id: DependencyInfo::infer_context7_id(lib, "python"),
-                 });
-                 added_libs.insert(lib.to_string());
+                });
+                added_libs.insert(lib.to_string());
             }
         }
     } else if lang == "rust" {
         // Regex for "use x::y"
         let use_re = Regex::new(r"(?m)^use\s+([a-zA-Z0-9_]+)(?:::[a-zA-Z0-9_]+)*").unwrap();
-        
+
         for cap in use_re.captures_iter(file_content) {
             if let Some(lib) = cap.get(1) {
-                 let lib_str = lib.as_str();
-                 if matches!(lib_str, "std" | "crate" | "super" | "self") { continue; }
-                 
-                 if !added_libs.contains(lib_str) && node.source_code.contains(lib_str) {
-                     deps.push(DependencyInfo {
+                let lib_str = lib.as_str();
+                if matches!(lib_str, "std" | "crate" | "super" | "self") {
+                    continue;
+                }
+
+                if !added_libs.contains(lib_str) && node.source_code.contains(lib_str) {
+                    deps.push(DependencyInfo {
                         library: lib_str.to_string(),
                         version: None,
                         imports: vec![lib_str.to_string()],
@@ -1807,9 +1903,9 @@ fn analyze_dependencies(node: &code_grapher_core::CodeNode, file_content: &str) 
                         doc_url: DependencyInfo::infer_doc_url(lib_str, "rust"),
                         package_url: None,
                         context7_id: DependencyInfo::infer_context7_id(lib_str, "rust"),
-                     });
-                     added_libs.insert(lib_str.to_string());
-                 }
+                    });
+                    added_libs.insert(lib_str.to_string());
+                }
             }
         }
     }

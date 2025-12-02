@@ -1,6 +1,7 @@
 pub mod call_graph;
 pub mod dead_code;
 pub mod detail_level;
+pub mod integration_tools;
 pub mod project_manager;
 pub mod protocol;
 pub mod search_formatter;
@@ -11,6 +12,9 @@ pub mod stdio;
 pub mod tools;
 
 pub use detail_level::DetailLevel;
+pub use integration_tools::{
+    ApiImpactReport, ConsumerInfo, IntegrationSummary, IntegrationToolRegistry, ProviderInfo,
+};
 pub use project_manager::{LoadedProject, ProjectManager};
 pub use protocol::{JsonRpcRequest, JsonRpcResponse, ToolDefinition, ToolResult};
 pub use search_formatter::{SearchFormatter, SearchParams};

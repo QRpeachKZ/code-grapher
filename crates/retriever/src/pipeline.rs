@@ -73,11 +73,8 @@ impl RetrievalFeedback {
         let sum: f32 = results.iter().map(|r| r.score).sum();
         let avg = sum / results.len() as f32;
 
-        let variance: f32 = results
-            .iter()
-            .map(|r| (r.score - avg).powi(2))
-            .sum::<f32>()
-            / results.len() as f32;
+        let variance: f32 =
+            results.iter().map(|r| (r.score - avg).powi(2)).sum::<f32>() / results.len() as f32;
         let std_dev = variance.sqrt();
 
         (top_score, avg, std_dev)
@@ -453,8 +450,7 @@ mod tests {
 
         let decision = RerankDecision::decide(RerankStrategy::Never, "test", 10);
 
-        let feedback =
-            RetrievalFeedback::without_rerank(&results, &decision, 100, 2);
+        let feedback = RetrievalFeedback::without_rerank(&results, &decision, 100, 2);
 
         assert!(!feedback.reranked);
         assert_eq!(feedback.strategy, "never");
@@ -473,9 +469,7 @@ mod tests {
         let decision = RerankDecision::decide(RerankStrategy::Always, "test", 5);
 
         let feedback = RetrievalFeedback::with_rerank(
-            &results,
-            &decision,
-            0.80, // pre-rerank top score
+            &results, &decision, 0.80, // pre-rerank top score
             200,  // total latency
             80,   // hybrid latency
             115,  // rerank latency

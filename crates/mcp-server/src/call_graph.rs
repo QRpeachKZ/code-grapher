@@ -121,11 +121,7 @@ impl CallGraphVisualizer {
                 continue;
             }
 
-            let neighbor_ids = graph_store.neighbors(
-                current_id,
-                dir,
-                Some(EdgeKind::Calls),
-            );
+            let neighbor_ids = graph_store.neighbors(current_id, dir, Some(EdgeKind::Calls));
 
             for neighbor_id in neighbor_ids {
                 // Add edge
@@ -176,11 +172,7 @@ impl CallGraphVisualizer {
     }
 
     /// Render the call graph to a string
-    pub fn render(
-        graph: &CallGraph,
-        style: GraphStyle,
-        show_location: bool,
-    ) -> String {
+    pub fn render(graph: &CallGraph, style: GraphStyle, show_location: bool) -> String {
         match style {
             GraphStyle::Tree => Self::render_tree(graph, show_location),
             GraphStyle::Indented => Self::render_indented(graph, show_location),
@@ -220,14 +212,22 @@ impl CallGraphVisualizer {
                 if let Some(nodes) = incoming.get(&depth) {
                     for node in nodes {
                         let indent = "    ".repeat(max_incoming_depth - depth);
-                        let branch = if depth == 1 { "└── " } else { "├── " };
+                        let branch = if depth == 1 {
+                            "└── "
+                        } else {
+                            "├── "
+                        };
                         if show_location {
                             output.push_str(&format!(
                                 "{}{}{}  ({}:{})\n",
                                 indent,
                                 branch,
                                 node.node.name,
-                                node.node.file_path.file_name().unwrap_or_default().to_string_lossy(),
+                                node.node
+                                    .file_path
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy(),
                                 node.node.span.start_line
                             ));
                         } else {
@@ -253,7 +253,12 @@ impl CallGraphVisualizer {
                 "[{}] {}  ({}:{})\n",
                 root_icon,
                 graph.root.qualified_name,
-                graph.root.file_path.file_name().unwrap_or_default().to_string_lossy(),
+                graph
+                    .root
+                    .file_path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy(),
                 graph.root.span.start_line
             ));
         } else {
@@ -279,7 +284,11 @@ impl CallGraphVisualizer {
                                 indent,
                                 branch,
                                 node.node.name,
-                                node.node.file_path.file_name().unwrap_or_default().to_string_lossy(),
+                                node.node
+                                    .file_path
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy(),
                                 node.node.span.start_line
                             ));
                         } else {
@@ -337,7 +346,11 @@ impl CallGraphVisualizer {
                         "{}{} ({}:{})\n",
                         indent,
                         node.node.qualified_name,
-                        node.node.file_path.file_name().unwrap_or_default().to_string_lossy(),
+                        node.node
+                            .file_path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy(),
                         node.node.span.start_line
                     ));
                 } else {
@@ -357,7 +370,11 @@ impl CallGraphVisualizer {
                         "{}{} ({}:{})\n",
                         indent,
                         node.node.qualified_name,
-                        node.node.file_path.file_name().unwrap_or_default().to_string_lossy(),
+                        node.node
+                            .file_path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy(),
                         node.node.span.start_line
                     ));
                 } else {
@@ -412,7 +429,10 @@ impl CallGraphVisualizer {
 
         // Style root node differently
         if let Some(root_id) = node_ids.get(&graph.root.id) {
-            output.push_str(&format!("    style {} fill:#f9f,stroke:#333,stroke-width:2px\n", root_id));
+            output.push_str(&format!(
+                "    style {} fill:#f9f,stroke:#333,stroke-width:2px\n",
+                root_id
+            ));
         }
 
         output.push_str("```\n");
@@ -451,10 +471,7 @@ impl CallGraphVisualizer {
 
                 output.push_str(&format!(
                     "    {} [label=\"{}\", shape={}{}];\n",
-                    id,
-                    cgn.node.name,
-                    shape,
-                    style
+                    id, cgn.node.name, shape, style
                 ));
             }
         }
@@ -557,7 +574,10 @@ mod tests {
     #[test]
     fn test_graph_style_from_str() {
         assert!(matches!(GraphStyle::from_str("tree"), GraphStyle::Tree));
-        assert!(matches!(GraphStyle::from_str("mermaid"), GraphStyle::Mermaid));
+        assert!(matches!(
+            GraphStyle::from_str("mermaid"),
+            GraphStyle::Mermaid
+        ));
         assert!(matches!(GraphStyle::from_str("dot"), GraphStyle::Dot));
         assert!(matches!(GraphStyle::from_str("graphviz"), GraphStyle::Dot));
         assert!(matches!(GraphStyle::from_str("unknown"), GraphStyle::Tree));
@@ -565,11 +585,26 @@ mod tests {
 
     #[test]
     fn test_call_direction_from_str() {
-        assert!(matches!(CallDirection::from_str("incoming"), CallDirection::Incoming));
-        assert!(matches!(CallDirection::from_str("callers"), CallDirection::Incoming));
-        assert!(matches!(CallDirection::from_str("outgoing"), CallDirection::Outgoing));
-        assert!(matches!(CallDirection::from_str("callees"), CallDirection::Outgoing));
-        assert!(matches!(CallDirection::from_str("both"), CallDirection::Both));
+        assert!(matches!(
+            CallDirection::from_str("incoming"),
+            CallDirection::Incoming
+        ));
+        assert!(matches!(
+            CallDirection::from_str("callers"),
+            CallDirection::Incoming
+        ));
+        assert!(matches!(
+            CallDirection::from_str("outgoing"),
+            CallDirection::Outgoing
+        ));
+        assert!(matches!(
+            CallDirection::from_str("callees"),
+            CallDirection::Outgoing
+        ));
+        assert!(matches!(
+            CallDirection::from_str("both"),
+            CallDirection::Both
+        ));
     }
 
     #[test]
@@ -578,10 +613,26 @@ mod tests {
         let call_graph = CallGraph {
             root: root.clone(),
             nodes: vec![
-                CallGraphNode { node: root.clone(), depth: 0, direction: Direction::Both },
-                CallGraphNode { node: create_test_node("caller1"), depth: 1, direction: Direction::Incoming },
-                CallGraphNode { node: create_test_node("caller2"), depth: 1, direction: Direction::Incoming },
-                CallGraphNode { node: create_test_node("callee1"), depth: 1, direction: Direction::Outgoing },
+                CallGraphNode {
+                    node: root.clone(),
+                    depth: 0,
+                    direction: Direction::Both,
+                },
+                CallGraphNode {
+                    node: create_test_node("caller1"),
+                    depth: 1,
+                    direction: Direction::Incoming,
+                },
+                CallGraphNode {
+                    node: create_test_node("caller2"),
+                    depth: 1,
+                    direction: Direction::Incoming,
+                },
+                CallGraphNode {
+                    node: create_test_node("callee1"),
+                    depth: 1,
+                    direction: Direction::Outgoing,
+                },
             ],
             edges: vec![],
             max_depth: 1,
@@ -598,9 +649,11 @@ mod tests {
         let root = create_test_node("main");
         let call_graph = CallGraph {
             root: root.clone(),
-            nodes: vec![
-                CallGraphNode { node: root.clone(), depth: 0, direction: Direction::Both },
-            ],
+            nodes: vec![CallGraphNode {
+                node: root.clone(),
+                depth: 0,
+                direction: Direction::Both,
+            }],
             edges: vec![],
             max_depth: 0,
         };
@@ -616,9 +669,11 @@ mod tests {
         let root = create_test_node("main");
         let call_graph = CallGraph {
             root: root.clone(),
-            nodes: vec![
-                CallGraphNode { node: root.clone(), depth: 0, direction: Direction::Both },
-            ],
+            nodes: vec![CallGraphNode {
+                node: root.clone(),
+                depth: 0,
+                direction: Direction::Both,
+            }],
             edges: vec![],
             max_depth: 0,
         };

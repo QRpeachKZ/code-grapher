@@ -22,21 +22,14 @@ impl CodeTokenizer {
     }
 
     pub fn encode(&self, text: &str) -> Result<Vec<i64>> {
-        let encoding = self
-            .tokenizer
-            .encode(text, false)
-            .map_err(|e| {
-                code_grapher_core::CodeGrapherError::EmbeddingError(format!(
-                    "Failed to encode text: {}",
-                    e
-                ))
-            })?;
+        let encoding = self.tokenizer.encode(text, false).map_err(|e| {
+            code_grapher_core::CodeGrapherError::EmbeddingError(format!(
+                "Failed to encode text: {}",
+                e
+            ))
+        })?;
 
-        let mut ids: Vec<i64> = encoding
-            .get_ids()
-            .iter()
-            .map(|&id| id as i64)
-            .collect();
+        let mut ids: Vec<i64> = encoding.get_ids().iter().map(|&id| id as i64).collect();
 
         // Truncate to max length
         if ids.len() > self.max_length {

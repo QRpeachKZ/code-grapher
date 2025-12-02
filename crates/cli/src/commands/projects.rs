@@ -89,7 +89,10 @@ impl ProjectsCommand {
             }
 
             println!("   Languages: {}", project.languages.join(", "));
-            println!("   Nodes: {} | Edges: {}", project.node_count, project.edge_count);
+            println!(
+                "   Nodes: {} | Edges: {}",
+                project.node_count, project.edge_count
+            );
 
             if let Some(desc) = &project.description {
                 println!("   Description: {}", desc);
@@ -184,12 +187,7 @@ impl ProjectsCommand {
         }
     }
 
-    fn add_alias(
-        &self,
-        registry: &ProjectRegistry,
-        project_name: &str,
-        alias: &str,
-    ) -> Result<()> {
+    fn add_alias(&self, registry: &ProjectRegistry, project_name: &str, alias: &str) -> Result<()> {
         let mut registry = registry.clone();
 
         // Find the project
@@ -211,7 +209,10 @@ impl ProjectsCommand {
 
             if let Some(project) = registry.projects.get(&project_id) {
                 if project.aliases.contains(&alias.to_string()) {
-                    println!("ℹ️  Alias '{}' already exists for project '{}'", alias, project_name_copy);
+                    println!(
+                        "ℹ️  Alias '{}' already exists for project '{}'",
+                        alias, project_name_copy
+                    );
                     return Ok(());
                 }
             }
@@ -223,7 +224,10 @@ impl ProjectsCommand {
             registry.rebuild_index();
             registry.save()?;
 
-            println!("✅ Added alias '{}' to project '{}'", alias, project_name_copy);
+            println!(
+                "✅ Added alias '{}' to project '{}'",
+                alias, project_name_copy
+            );
         }
 
         Ok(())

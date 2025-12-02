@@ -1,5 +1,5 @@
-use serde::{Deserialize, Serialize};
 use crate::entities::Span;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum ChunkType {
@@ -15,13 +15,13 @@ pub enum ChunkType {
 pub struct CodeChunk {
     /// The actual code text of this chunk
     pub content: String,
-    
+
     /// The span in the original file
     pub span: Span,
-    
+
     /// The type of code this chunk represents
     pub kind: ChunkType,
-    
+
     /// The UUID of the parent CodeNode this chunk belongs to
     pub parent_id: uuid::Uuid,
 }

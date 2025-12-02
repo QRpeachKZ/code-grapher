@@ -173,15 +173,17 @@ mod tests {
             "how to implement authentication middleware pattern",
             5,
         );
-        assert!(decision.should_rerank, "Complex query should trigger rerank");
+        assert!(
+            decision.should_rerank,
+            "Complex query should trigger rerank"
+        );
         assert!(decision.signals.is_some());
         assert!(decision.reason.contains("auto"));
     }
 
     #[test]
     fn test_auto_simple_query_no_rerank() {
-        let decision =
-            RerankDecision::decide(RerankStrategy::Auto, "calculate_tax", 10);
+        let decision = RerankDecision::decide(RerankStrategy::Auto, "calculate_tax", 10);
         assert!(
             !decision.should_rerank,
             "Simple symbol query should not trigger rerank"
@@ -191,10 +193,8 @@ mod tests {
     #[test]
     fn test_auto_small_k_boosts_rerank() {
         // Same query, different k
-        let decision_small_k =
-            RerankDecision::decide(RerankStrategy::Auto, "user validation", 3);
-        let decision_large_k =
-            RerankDecision::decide(RerankStrategy::Auto, "user validation", 20);
+        let decision_small_k = RerankDecision::decide(RerankStrategy::Auto, "user validation", 3);
+        let decision_large_k = RerankDecision::decide(RerankStrategy::Auto, "user validation", 20);
 
         // Small k should be more likely to rerank
         let small_score = decision_small_k.signal_score.unwrap_or(0.0);
@@ -238,11 +238,7 @@ mod tests {
 
     #[test]
     fn test_decision_reason_format() {
-        let decision = RerankDecision::decide(
-            RerankStrategy::Auto,
-            "how to handle errors",
-            5,
-        );
+        let decision = RerankDecision::decide(RerankStrategy::Auto, "how to handle errors", 5);
 
         assert!(decision.reason.contains("auto:"));
         assert!(decision.reason.contains("score="));
@@ -269,17 +265,14 @@ mod tests {
         // Create a query that should be right at the threshold
         // Score from "user validation" alone is likely ~0.35-0.4
         // With k=7 (small), +0.2 boost should push it over 0.4
-        let decision_small =
-            RerankDecision::decide(RerankStrategy::Auto, "user validation", 7);
+        let decision_small = RerankDecision::decide(RerankStrategy::Auto, "user validation", 7);
 
         // With k=16 (large), -0.25 penalty should keep it under 0.4
-        let decision_large =
-            RerankDecision::decide(RerankStrategy::Auto, "user validation", 16);
+        let decision_large = RerankDecision::decide(RerankStrategy::Auto, "user validation", 16);
 
         // The small k version should be more likely to rerank
         assert!(
-            decision_small.signal_score.unwrap_or(0.0)
-                > decision_large.signal_score.unwrap_or(0.0),
+            decision_small.signal_score.unwrap_or(0.0) > decision_large.signal_score.unwrap_or(0.0),
             "Small k should have higher score"
         );
     }

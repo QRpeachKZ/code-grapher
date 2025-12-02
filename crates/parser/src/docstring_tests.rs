@@ -74,10 +74,7 @@ ValueError
         assert_eq!(parsed.summary, "Calculate the total price with tax.");
         assert_eq!(parsed.params.len(), 2);
         assert_eq!(parsed.params[0].name, "subtotal");
-        assert_eq!(
-            parsed.params[0].type_hint,
-            Some("float".to_string())
-        );
+        assert_eq!(parsed.params[0].type_hint, Some("float".to_string()));
         assert_eq!(parsed.params[1].name, "tax_rate");
         assert!(parsed.params[1].is_optional);
         assert!(parsed.returns.is_some());
@@ -106,10 +103,7 @@ ValueError
         assert_eq!(parsed.summary, "Calculate the total price with tax.");
         assert_eq!(parsed.params.len(), 2);
         assert_eq!(parsed.params[0].name, "subtotal");
-        assert_eq!(
-            parsed.params[0].type_hint,
-            Some("float".to_string())
-        );
+        assert_eq!(parsed.params[0].type_hint, Some("float".to_string()));
         assert!(parsed.returns.is_some());
         assert_eq!(parsed.raises.len(), 1);
     }

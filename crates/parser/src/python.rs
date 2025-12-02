@@ -1,8 +1,9 @@
-use code_grapher_core::{
-    CodeEdge, CodeNode, EdgeKind, MethodKind, NodeId, NodeKind, Parser, ParsedDocstring, Result, Span,
-};
-use crate::docstring::DocstringParser;
 use crate::chunker::Chunker;
+use crate::docstring::DocstringParser;
+use code_grapher_core::{
+    CodeEdge, CodeNode, EdgeKind, MethodKind, NodeId, NodeKind, ParsedDocstring, Parser, Result,
+    Span,
+};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -22,17 +23,21 @@ impl PythonParser {
         let mut parser = TSParser::new();
         parser
             .set_language(&tree_sitter_python::LANGUAGE.into())
-            .map_err(|e| {
-                code_grapher_core::CodeGrapherError::ParseError {
-                    path: "".to_string(),
-                    reason: format!("Failed to set language: {}", e),
-                }
+            .map_err(|e| code_grapher_core::CodeGrapherError::ParseError {
+                path: "".to_string(),
+                reason: format!("Failed to set language: {}", e),
             })?;
 
-        Ok(Self { parser: Mutex::new(parser) })
+        Ok(Self {
+            parser: Mutex::new(parser),
+        })
     }
 
-    fn extract_docstring(&self, node: Node, source: &str) -> (Option<String>, Option<ParsedDocstring>) {
+    fn extract_docstring(
+        &self,
+        node: Node,
+        source: &str,
+    ) -> (Option<String>, Option<ParsedDocstring>) {
         // Look for expression_statement with string as first child
         let mut cursor = node.walk();
         if cursor.goto_first_child() {
@@ -215,12 +220,12 @@ impl PythonParser {
     ///
     /// Analyzes the source code of each function/method node to find
     /// function calls and creates `EdgeKind::Calls` edges.
-    fn extract_call_edges<'a>(
+    fn extract_call_edges(
         &self,
         nodes: &[CodeNode],
         _file_contents: &[(PathBuf, String)],
         name_to_id: &HashMap<String, NodeId>,
-        simple_name_to_nodes: &HashMap<&str, Vec<&'a CodeNode>>,
+        simple_name_to_nodes: &HashMap<&str, Vec<&CodeNode>>,
     ) -> Result<Vec<CodeEdge>> {
         let mut edges = Vec::new();
 
@@ -248,7 +253,10 @@ impl PythonParser {
         // Process each function/method node
         for node in nodes {
             // Only process functions and methods
-            if !matches!(node.kind, NodeKind::Function { .. } | NodeKind::Method { .. }) {
+            if !matches!(
+                node.kind,
+                NodeKind::Function { .. } | NodeKind::Method { .. }
+            ) {
                 continue;
             }
 
@@ -311,15 +319,19 @@ impl PythonParser {
     /// Attempts to find the target function by:
     /// 1. Qualified name in the same module
     /// 2. Simple name lookup with same-file preference
-    fn resolve_call_target<'a>(
+    fn resolve_call_target(
         &self,
         called_name: &str,
         caller: &CodeNode,
         name_to_id: &HashMap<String, NodeId>,
-        simple_name_to_nodes: &HashMap<&str, Vec<&'a CodeNode>>,
+        simple_name_to_nodes: &HashMap<&str, Vec<&CodeNode>>,
     ) -> Option<NodeId> {
         // Try qualified name in same module
-        let module_prefix = caller.qualified_name.rsplit_once('.').map(|(m, _)| m).unwrap_or("");
+        let module_prefix = caller
+            .qualified_name
+            .rsplit_once('.')
+            .map(|(m, _)| m)
+            .unwrap_or("");
         let qualified = format!("{}.{}", module_prefix, called_name);
 
         if let Some(&target_id) = name_to_id.get(&qualified) {
@@ -344,12 +356,12 @@ impl PythonParser {
     /// Extract import edges from file contents.
     ///
     /// Creates `EdgeKind::Imports` edges for import statements.
-    fn extract_import_edges<'a>(
+    fn extract_import_edges(
         &self,
         nodes: &[CodeNode],
         file_contents: &[(PathBuf, String)],
         name_to_id: &HashMap<String, NodeId>,
-        simple_name_to_nodes: &HashMap<&str, Vec<&'a CodeNode>>,
+        simple_name_to_nodes: &HashMap<&str, Vec<&CodeNode>>,
     ) -> Result<Vec<CodeEdge>> {
         let mut edges = Vec::new();
 
@@ -422,7 +434,9 @@ impl PythonParser {
                         let import_string = import_name.to_string();
                         name_to_id
                             .iter()
-                            .find(|(qn, _)| qn.starts_with(import_name) || qn.ends_with(&import_string))
+                            .find(|(qn, _)| {
+                                qn.starts_with(import_name) || qn.ends_with(&import_string)
+                            })
                             .map(|(_, id)| *id)
                     };
 
@@ -539,12 +553,15 @@ impl Parser for PythonParser {
         let file_hash = format!("{:x}", hasher.finalize());
 
         // Parse the file
-        let tree = self.parser.lock().unwrap().parse(content, None).ok_or_else(|| {
-            code_grapher_core::CodeGrapherError::ParseError {
+        let tree = self
+            .parser
+            .lock()
+            .unwrap()
+            .parse(content, None)
+            .ok_or_else(|| code_grapher_core::CodeGrapherError::ParseError {
                 path: path.display().to_string(),
                 reason: "Failed to parse file".to_string(),
-            }
-        })?;
+            })?;
 
         let root = tree.root_node();
 
@@ -554,6 +571,7 @@ impl Parser for PythonParser {
         let chunker = PythonChunker::new(2000); // ~500 tokens
 
         // Recursive function to traverse the tree
+        #[allow(clippy::too_many_arguments)]
         fn traverse(
             parser: &PythonParser,
             chunker: &PythonChunker,
@@ -609,11 +627,12 @@ impl Parser for PythonParser {
                     if !class_name.is_empty() {
                         let decorators = parser.extract_decorators(node, source);
                         let bases = parser.extract_class_bases(node, source);
-                        let (docstring, parsed_docstring) = if let Some(body) = node.child_by_field_name("body") {
-                            parser.extract_docstring(body, source)
-                        } else {
-                            (None, None)
-                        };
+                        let (docstring, parsed_docstring) =
+                            if let Some(body) = node.child_by_field_name("body") {
+                                parser.extract_docstring(body, source)
+                            } else {
+                                (None, None)
+                            };
 
                         let qualified_name = parser.build_qualified_name(path, &{
                             let mut names = context_stack.clone();
@@ -621,10 +640,8 @@ impl Parser for PythonParser {
                             names
                         });
 
-                        let source_code = node
-                            .utf8_text(source.as_bytes())
-                            .unwrap_or("")
-                            .to_string();
+                        let source_code =
+                            node.utf8_text(source.as_bytes()).unwrap_or("").to_string();
 
                         let span = Span {
                             start_byte: node.start_byte(),
@@ -634,7 +651,9 @@ impl Parser for PythonParser {
                         };
 
                         let node_id = Uuid::new_v4();
-                        let chunks = chunker.chunk_node(node, source, node_id, 2000).unwrap_or_default();
+                        let chunks = chunker
+                            .chunk_node(node, source, node_id, 2000)
+                            .unwrap_or_default();
 
                         nodes.push(CodeNode {
                             id: node_id,
@@ -702,11 +721,12 @@ impl Parser for PythonParser {
                     if !func_name.is_empty() {
                         let decorators = parser.extract_decorators(node, source);
                         let signature = parser.extract_function_signature(node, source);
-                        let (docstring, parsed_docstring) = if let Some(body) = node.child_by_field_name("body") {
-                            parser.extract_docstring(body, source)
-                        } else {
-                            (None, None)
-                        };
+                        let (docstring, parsed_docstring) =
+                            if let Some(body) = node.child_by_field_name("body") {
+                                parser.extract_docstring(body, source)
+                            } else {
+                                (None, None)
+                            };
 
                         let qualified_name = parser.build_qualified_name(path, &{
                             let mut names = context_stack.clone();
@@ -714,10 +734,8 @@ impl Parser for PythonParser {
                             names
                         });
 
-                        let source_code = node
-                            .utf8_text(source.as_bytes())
-                            .unwrap_or("")
-                            .to_string();
+                        let source_code =
+                            node.utf8_text(source.as_bytes()).unwrap_or("").to_string();
 
                         let span = Span {
                             start_byte: node.start_byte(),
@@ -750,7 +768,9 @@ impl Parser for PythonParser {
                         };
 
                         let node_id = Uuid::new_v4();
-                        let chunks = chunker.chunk_node(node, source, node_id, 2000).unwrap_or_default();
+                        let chunks = chunker
+                            .chunk_node(node, source, node_id, 2000)
+                            .unwrap_or_default();
 
                         nodes.push(CodeNode {
                             id: node_id,
@@ -876,17 +896,22 @@ impl Parser for PythonParser {
 
         // Extract Calls edges by analyzing function/method bodies
         // We need to find function calls within each function/method
-        let call_edges = self.extract_call_edges(nodes, file_contents, &name_to_id, &simple_name_to_nodes)?;
+        let call_edges =
+            self.extract_call_edges(nodes, file_contents, &name_to_id, &simple_name_to_nodes)?;
         edges.extend(call_edges);
 
         // Extract Imports edges from file-level imports
-        let import_edges = self.extract_import_edges(nodes, file_contents, &name_to_id, &simple_name_to_nodes)?;
+        let import_edges =
+            self.extract_import_edges(nodes, file_contents, &name_to_id, &simple_name_to_nodes)?;
         edges.extend(import_edges);
 
         // Deduplicate edges
         edges.sort_by(|a, b| {
-            (&a.from_id, &a.to_id, format!("{:?}", a.kind))
-                .cmp(&(&b.from_id, &b.to_id, format!("{:?}", b.kind)))
+            (&a.from_id, &a.to_id, format!("{:?}", a.kind)).cmp(&(
+                &b.from_id,
+                &b.to_id,
+                format!("{:?}", b.kind),
+            ))
         });
         edges.dedup_by(|a, b| a.from_id == b.from_id && a.to_id == b.to_id && a.kind == b.kind);
 
@@ -911,9 +936,7 @@ def hello_world():
     print("Hello, world!")
 "#;
 
-        let nodes = parser
-            .parse_file(Path::new("test.py"), code)
-            .unwrap();
+        let nodes = parser.parse_file(Path::new("test.py"), code).unwrap();
 
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].name, "hello_world");
@@ -937,9 +960,7 @@ class Calculator:
         return a * b
 "#;
 
-        let nodes = parser
-            .parse_file(Path::new("test.py"), code)
-            .unwrap();
+        let nodes = parser.parse_file(Path::new("test.py"), code).unwrap();
 
         assert_eq!(nodes.len(), 3); // 1 class + 2 methods
         assert_eq!(nodes[0].name, "Calculator");
@@ -965,15 +986,9 @@ def main():
             .unwrap();
 
         // Should find main -> helper call edge
-        let call_edges: Vec<_> = edges
-            .iter()
-            .filter(|e| e.kind == EdgeKind::Calls)
-            .collect();
+        let call_edges: Vec<_> = edges.iter().filter(|e| e.kind == EdgeKind::Calls).collect();
 
-        assert!(
-            !call_edges.is_empty(),
-            "Should find at least one call edge"
-        );
+        assert!(!call_edges.is_empty(), "Should find at least one call edge");
 
         // Find the main and helper nodes
         let main_node = nodes.iter().find(|n| n.name == "main").unwrap();
@@ -1042,10 +1057,7 @@ class MyClass:
             .unwrap();
 
         // Should find caller -> helper call edge
-        let call_edges: Vec<_> = edges
-            .iter()
-            .filter(|e| e.kind == EdgeKind::Calls)
-            .collect();
+        let call_edges: Vec<_> = edges.iter().filter(|e| e.kind == EdgeKind::Calls).collect();
 
         assert!(
             !call_edges.is_empty(),
@@ -1113,10 +1125,12 @@ class Container:
             .iter()
             .any(|e| e.from_id == container_node.id && e.to_id == method_node.id);
 
-        assert!(has_contains_edge, "Should find Container -> method contains edge");
+        assert!(
+            has_contains_edge,
+            "Should find Container -> method contains edge"
+        );
     }
 }
 
 #[cfg(test)]
 mod chunking_tests;
-

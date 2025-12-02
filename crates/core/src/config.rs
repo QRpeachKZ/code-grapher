@@ -389,6 +389,6 @@ mod tests {
         let config = CodeGrapherConfig::default();
         #[cfg(target_os = "macos")]
         assert_eq!(config.embedding.model, "bge-m3");
-        assert_eq!(config.indexing.show_progress, true);
+        assert!(config.indexing.show_progress);
     }
 }

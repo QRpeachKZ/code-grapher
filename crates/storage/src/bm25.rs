@@ -2,11 +2,11 @@ use async_trait::async_trait;
 use code_grapher_core::{CodeNode, NodeId, Result, SearchResult, TextStore};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
-use tantivy::schema::{Field, Schema, Value, STORED, TEXT};
-use tantivy::{Index, IndexReader, IndexWriter, TantivyDocument};
 use tantivy::collector::TopDocs;
 use tantivy::query::QueryParser;
+use tantivy::schema::{Field, Schema, Value, STORED, TEXT};
 use tantivy::tokenizer::{SimpleTokenizer, TextAnalyzer};
+use tantivy::{Index, IndexReader, IndexWriter, TantivyDocument};
 
 /// BM25-based text search store using Tantivy
 ///
@@ -62,13 +62,19 @@ impl TantivyTextStore {
 
         // Create or open index
         std::fs::create_dir_all(index_path).map_err(|e| {
-            code_grapher_core::CodeGrapherError::StorageError(format!("Failed to create index dir: {}", e))
+            code_grapher_core::CodeGrapherError::StorageError(format!(
+                "Failed to create index dir: {}",
+                e
+            ))
         })?;
 
         let index = Index::create_in_dir(index_path, schema.clone())
             .or_else(|_| Index::open_in_dir(index_path))
             .map_err(|e| {
-                code_grapher_core::CodeGrapherError::StorageError(format!("Failed to open Tantivy index: {}", e))
+                code_grapher_core::CodeGrapherError::StorageError(format!(
+                    "Failed to open Tantivy index: {}",
+                    e
+                ))
             })?;
 
         // Register custom tokenizer for code identifiers
@@ -80,15 +86,22 @@ impl TantivyTextStore {
         index.tokenizers().register("code", code_tokenizer);
 
         // Create reader and writer
-        let reader = index.reader_builder()
+        let reader = index
+            .reader_builder()
             .reload_policy(tantivy::ReloadPolicy::OnCommitWithDelay)
             .try_into()
             .map_err(|e| {
-                code_grapher_core::CodeGrapherError::StorageError(format!("Failed to create reader: {}", e))
+                code_grapher_core::CodeGrapherError::StorageError(format!(
+                    "Failed to create reader: {}",
+                    e
+                ))
             })?;
 
         let writer = index.writer(50_000_000).map_err(|e| {
-            code_grapher_core::CodeGrapherError::StorageError(format!("Failed to create writer: {}", e))
+            code_grapher_core::CodeGrapherError::StorageError(format!(
+                "Failed to create writer: {}",
+                e
+            ))
         })?;
 
         Ok(Self {
@@ -107,20 +120,21 @@ impl TantivyTextStore {
         doc.add_text(self.fields.id, node.id.to_string());
         doc.add_text(self.fields.name, &node.name);
         doc.add_text(self.fields.qualified_name, &node.qualified_name);
-        doc.add_text(self.fields.file_path, node.file_path.to_string_lossy().as_ref());
+        doc.add_text(
+            self.fields.file_path,
+            node.file_path.to_string_lossy().as_ref(),
+        );
 
         // TEXT fields - MUST add all, even if empty, for Tantivy schema consistency
         // Signature field
         let signature_text = match &node.kind {
             code_grapher_core::NodeKind::Function { signature, .. }
             | code_grapher_core::NodeKind::Method { signature, .. } => signature.clone(),
-            code_grapher_core::NodeKind::Documentation { sections, .. } => {
-                sections
-                    .iter()
-                    .map(|s| format!("{} {}", s.heading, s.content))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            }
+            code_grapher_core::NodeKind::Documentation { sections, .. } => sections
+                .iter()
+                .map(|s| format!("{} {}", s.heading, s.content))
+                .collect::<Vec<_>>()
+                .join(" "),
             _ => String::new(),
         };
         doc.add_text(self.fields.signature, &signature_text);
@@ -142,36 +156,43 @@ impl TantivyTextStore {
         doc.add_text(self.fields.source_code, &node.source_code);
 
         // Structured docstring fields - always add, even if empty
-        let (summary, params, returns, raises, examples) = if let Some(ref parsed) = node.parsed_docstring {
-            (
-                parsed.summary.clone(),
-                parsed
-                    .params
-                    .iter()
-                    .map(|p| format!("{} {}", p.name, p.description))
-                    .collect::<Vec<_>>()
-                    .join(" "),
-                parsed
-                    .returns
-                    .as_ref()
-                    .map(|r| r.description.clone())
-                    .unwrap_or_default(),
-                parsed
-                    .raises
-                    .iter()
-                    .map(|r| format!("{} {}", r.exception_type, r.description))
-                    .collect::<Vec<_>>()
-                    .join(" "),
-                parsed
-                    .examples
-                    .iter()
-                    .map(|e| e.code.clone())
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            )
-        } else {
-            (String::new(), String::new(), String::new(), String::new(), String::new())
-        };
+        let (summary, params, returns, raises, examples) =
+            if let Some(ref parsed) = node.parsed_docstring {
+                (
+                    parsed.summary.clone(),
+                    parsed
+                        .params
+                        .iter()
+                        .map(|p| format!("{} {}", p.name, p.description))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    parsed
+                        .returns
+                        .as_ref()
+                        .map(|r| r.description.clone())
+                        .unwrap_or_default(),
+                    parsed
+                        .raises
+                        .iter()
+                        .map(|r| format!("{} {}", r.exception_type, r.description))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    parsed
+                        .examples
+                        .iter()
+                        .map(|e| e.code.clone())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                )
+            } else {
+                (
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                )
+            };
 
         doc.add_text(self.fields.doc_summary, &summary);
         doc.add_text(self.fields.doc_params, &params);
@@ -191,7 +212,10 @@ impl TextStore for TantivyTextStore {
         for node in nodes {
             let doc = self.node_to_document(node);
             writer.add_document(doc).map_err(|e| {
-                code_grapher_core::CodeGrapherError::StorageError(format!("Failed to add document: {}", e))
+                code_grapher_core::CodeGrapherError::StorageError(format!(
+                    "Failed to add document: {}",
+                    e
+                ))
             })?;
         }
 
@@ -215,19 +239,27 @@ impl TextStore for TantivyTextStore {
         );
 
         let query = query_parser.parse_query(query).map_err(|e| {
-            code_grapher_core::CodeGrapherError::StorageError(format!("Failed to parse query: {}", e))
+            code_grapher_core::CodeGrapherError::StorageError(format!(
+                "Failed to parse query: {}",
+                e
+            ))
         })?;
 
         // Execute search with BM25 scoring
-        let top_docs = searcher.search(&query, &TopDocs::with_limit(k)).map_err(|e| {
-            code_grapher_core::CodeGrapherError::StorageError(format!("Search failed: {}", e))
-        })?;
+        let top_docs = searcher
+            .search(&query, &TopDocs::with_limit(k))
+            .map_err(|e| {
+                code_grapher_core::CodeGrapherError::StorageError(format!("Search failed: {}", e))
+            })?;
 
         // Convert results to SearchResult
         let mut results = Vec::new();
         for (score, doc_address) in top_docs {
             let retrieved_doc: TantivyDocument = searcher.doc(doc_address).map_err(|e| {
-                code_grapher_core::CodeGrapherError::StorageError(format!("Failed to retrieve doc: {}", e))
+                code_grapher_core::CodeGrapherError::StorageError(format!(
+                    "Failed to retrieve doc: {}",
+                    e
+                ))
             })?;
 
             // Extract node ID and reconstruct minimal CodeNode for result
@@ -237,17 +269,20 @@ impl TextStore for TantivyTextStore {
                     if let Ok(node_id) = uuid::Uuid::parse_str(id_text) {
                         // Create a minimal CodeNode placeholder
                         // In practice, the retriever will merge with full nodes from VectorStore
-                        let name = retrieved_doc.get_first(self.fields.name)
+                        let name = retrieved_doc
+                            .get_first(self.fields.name)
                             .and_then(|f| f.as_str())
                             .unwrap_or("unknown")
                             .to_string();
 
-                        let qualified_name = retrieved_doc.get_first(self.fields.qualified_name)
+                        let qualified_name = retrieved_doc
+                            .get_first(self.fields.qualified_name)
                             .and_then(|f| f.as_str())
                             .unwrap_or(&name)
                             .to_string();
 
-                        let file_path = retrieved_doc.get_first(self.fields.file_path)
+                        let file_path = retrieved_doc
+                            .get_first(self.fields.file_path)
                             .and_then(|f| f.as_str())
                             .unwrap_or("")
                             .to_string();
@@ -273,10 +308,7 @@ impl TextStore for TantivyTextStore {
                             chunks: Vec::new(),
                         };
 
-                        results.push(SearchResult {
-                            node,
-                            score: score as f32,
-                        });
+                        results.push(SearchResult { node, score });
                     }
                 }
             }
@@ -304,7 +336,10 @@ impl TextStore for TantivyTextStore {
 
         // Reload reader to see committed changes
         self.reader.reload().map_err(|e| {
-            code_grapher_core::CodeGrapherError::StorageError(format!("Reader reload failed: {}", e))
+            code_grapher_core::CodeGrapherError::StorageError(format!(
+                "Reader reload failed: {}",
+                e
+            ))
         })?;
 
         Ok(())

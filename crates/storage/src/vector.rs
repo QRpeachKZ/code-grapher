@@ -1,16 +1,19 @@
 use async_trait::async_trait;
 use code_grapher_core::{CodeNode, NodeId, Result, SearchResult, VectorStore};
 use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
-use std::fs;
+
+/// Type alias for node storage: (CodeNode, embedding vector)
+type NodeEntry = (CodeNode, Vec<f32>);
 
 /// Vector store with persistent disk storage
 ///
 /// Stores embeddings as JSON for easy inspection and persistence.
 /// Uses simple file-based storage: vectors.json alongside other index files.
 pub struct LanceDbVectorStore {
-    nodes: Arc<RwLock<HashMap<NodeId, (CodeNode, Vec<f32>)>>>,
+    nodes: Arc<RwLock<HashMap<NodeId, NodeEntry>>>,
     db_path: PathBuf,
     /// Expected embedding dimension (for validation)
     expected_dimension: Option<usize>,
@@ -105,8 +108,10 @@ impl LanceDbVectorStore {
 
         if let Some(entries) = stored_data.get("vectors").and_then(|v| v.as_array()) {
             for entry in entries {
-                if let (Some(node_json), Some(embedding_arr)) =
-                    (entry.get("node"), entry.get("embedding").and_then(|e| e.as_array())) {
+                if let (Some(node_json), Some(embedding_arr)) = (
+                    entry.get("node"),
+                    entry.get("embedding").and_then(|e| e.as_array()),
+                ) {
                     if let Ok(node) = serde_json::from_value::<CodeNode>(node_json.clone()) {
                         let embedding: Vec<f32> = embedding_arr
                             .iter()
@@ -188,7 +193,10 @@ impl VectorStore for LanceDbVectorStore {
 
         // Persist to disk
         self.save_to_disk().map_err(|e| {
-            code_grapher_core::CodeGrapherError::StorageError(format!("Failed to save vectors: {}", e))
+            code_grapher_core::CodeGrapherError::StorageError(format!(
+                "Failed to save vectors: {}",
+                e
+            ))
         })?;
 
         Ok(())
@@ -226,7 +234,10 @@ impl VectorStore for LanceDbVectorStore {
 
         // Persist changes to disk
         self.save_to_disk().map_err(|e| {
-            code_grapher_core::CodeGrapherError::StorageError(format!("Failed to save vectors: {}", e))
+            code_grapher_core::CodeGrapherError::StorageError(format!(
+                "Failed to save vectors: {}",
+                e
+            ))
         })?;
 
         Ok(())

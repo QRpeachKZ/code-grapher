@@ -186,7 +186,10 @@ impl DocstringParser {
         while i < lines.len() {
             let line = lines[i].trim();
 
-            if line.starts_with("Args:") || line.starts_with("Arguments:") || line.starts_with("Parameters:") {
+            if line.starts_with("Args:")
+                || line.starts_with("Arguments:")
+                || line.starts_with("Parameters:")
+            {
                 i += 1;
                 i = Self::parse_google_params(&lines, i, &mut parsed.params);
             } else if line.starts_with("Returns:") || line.starts_with("Return:") {
@@ -264,7 +267,10 @@ impl DocstringParser {
                         let next_trimmed = next_line.trim();
 
                         // More indented = continuation
-                        if next_line.starts_with("        ") || (next_line.starts_with("    ") && !Self::looks_like_param_start(next_trimmed)) {
+                        if next_line.starts_with("        ")
+                            || (next_line.starts_with("    ")
+                                && !Self::looks_like_param_start(next_trimmed))
+                        {
                             if !next_trimmed.is_empty() {
                                 description.push(' ');
                                 description.push_str(next_trimmed);
@@ -303,7 +309,7 @@ impl DocstringParser {
 
     fn looks_like_param_start(line: &str) -> bool {
         // Simple heuristic: starts with word followed by : or (
-        if let Some(first_word_end) = line.find(|c: char| c == ':' || c == '(') {
+        if let Some(first_word_end) = line.find([':', '(']) {
             let word = &line[..first_word_end];
             !word.is_empty() && word.chars().all(|c| c.is_alphanumeric() || c == '_')
         } else {
@@ -414,7 +420,11 @@ impl DocstringParser {
                 // Could be output (numeric result) or next example
                 // Check if this line looks like output (starts with digit or is simple value)
                 let first_char = trimmed.chars().next().unwrap_or(' ');
-                if first_char.is_numeric() || trimmed == "True" || trimmed == "False" || trimmed == "None" {
+                if first_char.is_numeric()
+                    || trimmed == "True"
+                    || trimmed == "False"
+                    || trimmed == "None"
+                {
                     // Likely output, include it
                     code_lines.push(trimmed.to_string());
                 } else {
@@ -425,13 +435,11 @@ impl DocstringParser {
                     }
                     in_code_block = false;
                 }
-            } else if trimmed.is_empty() {
-                if in_code_block && !code_lines.is_empty() {
-                    // End of example - blank line
-                    examples.push(ExampleDoc::new(code_lines.join("\n")));
-                    code_lines.clear();
-                    in_code_block = false;
-                }
+            } else if trimmed.is_empty() && in_code_block && !code_lines.is_empty() {
+                // End of example - blank line
+                examples.push(ExampleDoc::new(code_lines.join("\n")));
+                code_lines.clear();
+                in_code_block = false;
             }
 
             i += 1;
@@ -474,7 +482,7 @@ impl DocstringParser {
         // Look for "defaults to X" or "default: X"
         if let Some(pos) = desc_lower.find("defaults to") {
             let after = &description[pos + 11..].trim();
-            if let Some(end) = after.find(|c: char| c == '.' || c == ',') {
+            if let Some(end) = after.find(['.', ',']) {
                 return Some(after[..end].trim().to_string());
             }
             return Some(after.trim().to_string());
@@ -482,7 +490,7 @@ impl DocstringParser {
 
         if let Some(pos) = desc_lower.find("default:") {
             let after = &description[pos + 8..].trim();
-            if let Some(end) = after.find(|c: char| c == '.' || c == ',') {
+            if let Some(end) = after.find(['.', ',']) {
                 return Some(after[..end].trim().to_string());
             }
             return Some(after.trim().to_string());
@@ -718,11 +726,10 @@ impl DocstringParser {
                 break;
             }
 
-            if line.trim().starts_with(">>>") {
-                code_lines.push(line.trim().to_string());
-            } else if !line.trim().is_empty() && !code_lines.is_empty() {
-                code_lines.push(line.trim().to_string());
-            } else if line.trim().is_empty() && !code_lines.is_empty() {
+            let trimmed = line.trim();
+            if trimmed.starts_with(">>>") || (!trimmed.is_empty() && !code_lines.is_empty()) {
+                code_lines.push(trimmed.to_string());
+            } else if trimmed.is_empty() && !code_lines.is_empty() {
                 examples.push(ExampleDoc::new(code_lines.join("\n")));
                 code_lines.clear();
             }
@@ -789,7 +796,9 @@ impl DocstringParser {
                 Self::parse_sphinx_type(line, &mut parsed.params);
                 i += 1;
             } else if line.starts_with(":returns:") || line.starts_with(":return:") {
-                let desc = line.split_once(':').and_then(|(_, rest)| rest.split_once(':'))
+                let desc = line
+                    .split_once(':')
+                    .and_then(|(_, rest)| rest.split_once(':'))
                     .map(|(_, d)| d.trim().to_string())
                     .unwrap_or_default();
                 parsed.returns = Some(ReturnDoc::new(desc));
@@ -810,12 +819,7 @@ impl DocstringParser {
         }
     }
 
-    fn parse_sphinx_param(
-        line: &str,
-        _lines: &[&str],
-        i: &mut usize,
-        params: &mut Vec<ParamDoc>,
-    ) {
+    fn parse_sphinx_param(line: &str, _lines: &[&str], i: &mut usize, params: &mut Vec<ParamDoc>) {
         // Format: ":param name: description" or ":param type name: description"
         if let Some(rest) = line.strip_prefix(":param ") {
             if let Some(colon_pos) = rest.find(':') {
@@ -835,7 +839,7 @@ impl DocstringParser {
         *i += 1;
     }
 
-    fn parse_sphinx_type(line: &str, params: &mut Vec<ParamDoc>) {
+    fn parse_sphinx_type(line: &str, params: &mut [ParamDoc]) {
         // Format: ":type name: type"
         if let Some(rest) = line.strip_prefix(":type ") {
             if let Some(colon_pos) = rest.find(':') {
@@ -852,7 +856,10 @@ impl DocstringParser {
 
     fn parse_sphinx_raises(line: &str, raises: &mut Vec<RaisesDoc>) {
         // Format: ":raises ExceptionType: description"
-        if let Some(rest) = line.strip_prefix(":raises ").or_else(|| line.strip_prefix(":raise ")) {
+        if let Some(rest) = line
+            .strip_prefix(":raises ")
+            .or_else(|| line.strip_prefix(":raise "))
+        {
             if let Some(colon_pos) = rest.find(':') {
                 let exc_type = rest[..colon_pos].trim().to_string();
                 let description = rest[colon_pos + 1..].trim().to_string();
@@ -919,7 +926,11 @@ impl DocstringParser {
 
     /// Parse fallback for unknown format - extract summary only
     fn parse_fallback(raw: &str, parsed: &mut ParsedDocstring) {
-        let lines: Vec<&str> = raw.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+        let lines: Vec<&str> = raw
+            .lines()
+            .map(|l| l.trim())
+            .filter(|l| !l.is_empty())
+            .collect();
 
         if !lines.is_empty() {
             parsed.summary = lines[0].to_string();
