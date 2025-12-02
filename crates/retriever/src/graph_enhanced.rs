@@ -27,10 +27,7 @@ impl<'a> GraphEnhancedRetriever<'a> {
         let query_embedding = self.embedder.embed(query).await?;
 
         // 2. Vector search (get 2x candidates for reranking)
-        let candidates = self
-            .vector_store
-            .search(&query_embedding, k * 2)
-            .await?;
+        let candidates = self.vector_store.search(&query_embedding, k * 2).await?;
 
         // 3. Graph expansion: add related nodes
         let mut expanded_ids: HashSet<NodeId> = HashSet::new();
@@ -44,28 +41,22 @@ impl<'a> GraphEnhancedRetriever<'a> {
             // Add parent (containing class/module) with decayed score
             if let Some(parent_id) = self.graph_store.parent(id) {
                 expanded_ids.insert(parent_id);
-                node_scores
-                    .entry(parent_id)
-                    .or_insert(result.score * 0.7);
+                node_scores.entry(parent_id).or_insert(result.score * 0.7);
             }
 
             // Add direct callees with decayed score
-            for callee_id in self
-                .graph_store
-                .neighbors(id, Direction::Outgoing, Some(EdgeKind::Calls))
+            for callee_id in
+                self.graph_store
+                    .neighbors(id, Direction::Outgoing, Some(EdgeKind::Calls))
             {
                 expanded_ids.insert(callee_id);
-                node_scores
-                    .entry(callee_id)
-                    .or_insert(result.score * 0.5);
+                node_scores.entry(callee_id).or_insert(result.score * 0.5);
             }
 
             // Add children (contained methods/functions) with decayed score
             for child_id in self.graph_store.children(id) {
                 expanded_ids.insert(child_id);
-                node_scores
-                    .entry(child_id)
-                    .or_insert(result.score * 0.6);
+                node_scores.entry(child_id).or_insert(result.score * 0.6);
             }
         }
 
@@ -104,11 +95,9 @@ impl<'a> GraphEnhancedRetriever<'a> {
 
             for result in &results {
                 if result.is_direct_match {
-                    let subgraph = self.graph_store.traverse(
-                        result.node.id,
-                        include_depth,
-                        Direction::Both,
-                    );
+                    let subgraph =
+                        self.graph_store
+                            .traverse(result.node.id, include_depth, Direction::Both);
 
                     for node in subgraph.nodes {
                         if !results.iter().any(|r| r.node.id == node.id) {

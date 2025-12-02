@@ -31,11 +31,8 @@ impl StdioServer {
                 Ok(req) => req,
                 Err(e) => {
                     error!("Failed to parse request: {}", e);
-                    let error_response = JsonRpcResponse::error(
-                        None,
-                        -32700,
-                        format!("Parse error: {}", e),
-                    );
+                    let error_response =
+                        JsonRpcResponse::error(None, -32700, format!("Parse error: {}", e));
                     writeln!(stdout, "{}", serde_json::to_string(&error_response)?)?;
                     stdout.flush()?;
                     continue;

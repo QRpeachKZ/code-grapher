@@ -47,8 +47,7 @@ impl ModelDownloader {
             .context("Failed to get project directories")?;
 
         let cache_dir = dirs.data_dir().join("models");
-        std::fs::create_dir_all(&cache_dir)
-            .context("Failed to create models cache directory")?;
+        std::fs::create_dir_all(&cache_dir).context("Failed to create models cache directory")?;
 
         let api = Api::new().context("Failed to initialize HuggingFace API")?;
 
@@ -61,10 +60,9 @@ impl ModelDownloader {
     pub fn download(&self, config: &ModelConfig) -> Result<(PathBuf, PathBuf, PathBuf)> {
         info!("Checking model cache for: {}", config.repo_id);
 
-        let repo = self.api.repo(Repo::new(
-            config.repo_id.clone(),
-            RepoType::Model,
-        ));
+        let repo = self
+            .api
+            .repo(Repo::new(config.repo_id.clone(), RepoType::Model));
 
         // Download model file
         info!("Downloading model file: {}", config.model_file);
@@ -97,10 +95,9 @@ impl ModelDownloader {
     /// Check if a model is already cached
     pub fn is_cached(&self, config: &ModelConfig) -> bool {
         // HuggingFace Hub uses its own cache, so we just check if files are accessible
-        let repo = self.api.repo(Repo::new(
-            config.repo_id.clone(),
-            RepoType::Model,
-        ));
+        let repo = self
+            .api
+            .repo(Repo::new(config.repo_id.clone(), RepoType::Model));
 
         // Try to get paths without downloading
         let model_exists = repo.get(&config.model_file).is_ok();

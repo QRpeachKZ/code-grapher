@@ -1,4 +1,6 @@
-use code_grapher_core::{CodeNode, CodeGrapherError, DocType, FrontMatter, MarkdownSection, NodeKind, Span, Result};
+use code_grapher_core::{
+    CodeGrapherError, CodeNode, DocType, FrontMatter, MarkdownSection, NodeKind, Result, Span,
+};
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -71,11 +73,11 @@ impl MarkdownParser {
         let trimmed = content.trim_start();
 
         // YAML front matter: ---\n...\n---
-        if trimmed.starts_with("---") {
-            if let Some(end_idx) = trimmed[3..].find("\n---") {
-                let yaml_content = &trimmed[3..end_idx + 3];
+        if let Some(rest) = trimmed.strip_prefix("---") {
+            if let Some(end_idx) = rest.find("\n---") {
+                let yaml_content = &rest[..end_idx];
                 let front_matter = Self::parse_yaml_front_matter(yaml_content)?;
-                let content_start = content.len() - trimmed.len() + end_idx + 7;
+                let content_start = content.len() - trimmed.len() + 3 + end_idx + 4;
                 return Ok((Some(front_matter), content_start));
             }
         }
@@ -84,8 +86,8 @@ impl MarkdownParser {
     }
 
     fn parse_yaml_front_matter(yaml: &str) -> Result<FrontMatter> {
-        let value: serde_yaml::Value = serde_yaml::from_str(yaml)
-            .map_err(|e| CodeGrapherError::ParseError {
+        let value: serde_yaml::Value =
+            serde_yaml::from_str(yaml).map_err(|e| CodeGrapherError::ParseError {
                 path: "front_matter".to_string(),
                 reason: format!("Invalid YAML: {e}"),
             })?;
@@ -94,8 +96,14 @@ impl MarkdownParser {
         let mapping = value.as_mapping().unwrap_or(&default_mapping);
 
         Ok(FrontMatter {
-            title: mapping.get("title").and_then(|v| v.as_str()).map(String::from),
-            description: mapping.get("description").and_then(|v| v.as_str()).map(String::from),
+            title: mapping
+                .get("title")
+                .and_then(|v| v.as_str())
+                .map(String::from),
+            description: mapping
+                .get("description")
+                .and_then(|v| v.as_str())
+                .map(String::from),
             tags: mapping
                 .get("tags")
                 .and_then(|v| v.as_sequence())
@@ -106,8 +114,14 @@ impl MarkdownParser {
                         .collect()
                 })
                 .unwrap_or_default(),
-            date: mapping.get("date").and_then(|v| v.as_str()).map(String::from),
-            author: mapping.get("author").and_then(|v| v.as_str()).map(String::from),
+            date: mapping
+                .get("date")
+                .and_then(|v| v.as_str())
+                .map(String::from),
+            author: mapping
+                .get("author")
+                .and_then(|v| v.as_str())
+                .map(String::from),
             extra: std::collections::HashMap::new(),
         })
     }
@@ -191,7 +205,9 @@ mod tests {
     #[test]
     fn test_should_index() {
         assert!(MarkdownParser::should_index(Path::new("README.md")));
-        assert!(MarkdownParser::should_index(Path::new("docs/guide.markdown")));
+        assert!(MarkdownParser::should_index(Path::new(
+            "docs/guide.markdown"
+        )));
         assert!(!MarkdownParser::should_index(Path::new("src/main.rs")));
         assert!(!MarkdownParser::should_index(Path::new("data.json")));
     }

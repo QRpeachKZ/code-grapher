@@ -97,7 +97,11 @@ mod tests {
 
     #[test]
     fn test_serde_roundtrip() {
-        let levels = [DetailLevel::Minimal, DetailLevel::Summary, DetailLevel::Full];
+        let levels = [
+            DetailLevel::Minimal,
+            DetailLevel::Summary,
+            DetailLevel::Full,
+        ];
         for level in levels {
             let json = serde_json::to_string(&level).unwrap();
             let parsed: DetailLevel = serde_json::from_str(&json).unwrap();

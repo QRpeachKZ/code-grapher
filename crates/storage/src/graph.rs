@@ -1,6 +1,5 @@
 use code_grapher_core::{
-    CodeEdge, CodeGrapherError, CodeNode, Direction, EdgeKind, GraphStore, NodeId, Result,
-    SubGraph,
+    CodeEdge, CodeGrapherError, CodeNode, Direction, EdgeKind, GraphStore, NodeId, Result, SubGraph,
 };
 use petgraph::graph::{DiGraph, NodeIndex};
 use petgraph::Direction as PetDirection;
@@ -44,17 +43,17 @@ impl GraphStore for PetGraphStore {
     }
 
     fn add_edge(&mut self, from: NodeId, to: NodeId, kind: EdgeKind) -> Result<()> {
-        let from_idx = self.node_map.get(&from).ok_or_else(|| {
-            CodeGrapherError::NodeNotFound {
+        let from_idx = self
+            .node_map
+            .get(&from)
+            .ok_or_else(|| CodeGrapherError::NodeNotFound {
                 id: from.to_string(),
-            }
-        })?;
+            })?;
 
-        let to_idx = self.node_map.get(&to).ok_or_else(|| {
-            CodeGrapherError::NodeNotFound {
-                id: to.to_string(),
-            }
-        })?;
+        let to_idx = self
+            .node_map
+            .get(&to)
+            .ok_or_else(|| CodeGrapherError::NodeNotFound { id: to.to_string() })?;
 
         // Check if this exact edge already exists (deduplicate)
         let edge_exists = self
@@ -69,11 +68,10 @@ impl GraphStore for PetGraphStore {
     }
 
     fn remove_node(&mut self, id: NodeId) -> Result<()> {
-        let index = self.node_map.remove(&id).ok_or_else(|| {
-            CodeGrapherError::NodeNotFound {
-                id: id.to_string(),
-            }
-        })?;
+        let index = self
+            .node_map
+            .remove(&id)
+            .ok_or_else(|| CodeGrapherError::NodeNotFound { id: id.to_string() })?;
 
         self.graph.remove_node(index);
         Ok(())
@@ -134,10 +132,7 @@ impl GraphStore for PetGraphStore {
             }
             None => {
                 // Both directions
-                for neighbor_idx in self
-                    .graph
-                    .neighbors_undirected(index)
-                {
+                for neighbor_idx in self.graph.neighbors_undirected(index) {
                     if let Some(node) = self.graph.node_weight(neighbor_idx) {
                         neighbors.push(node.id);
                     }
@@ -172,7 +167,8 @@ impl GraphStore for PetGraphStore {
         let mut nodes = Vec::new();
         let mut edges = Vec::new();
         let mut visited = std::collections::HashSet::new();
-        let mut seen_edges: std::collections::HashSet<(NodeId, NodeId, String)> = std::collections::HashSet::new();
+        let mut seen_edges: std::collections::HashSet<(NodeId, NodeId, String)> =
+            std::collections::HashSet::new();
 
         let start_idx = match self.node_map.get(&start) {
             Some(&idx) => idx,
@@ -205,10 +201,16 @@ impl GraphStore for PetGraphStore {
                 // Add edges (with deduplication)
                 for edge_ref in self.graph.edges_connecting(current_idx, neighbor_idx) {
                     if let (Some(from_node), Some(to_node)) = (
-                        self.graph.node_weight(petgraph::visit::EdgeRef::source(&edge_ref)),
-                        self.graph.node_weight(petgraph::visit::EdgeRef::target(&edge_ref)),
+                        self.graph
+                            .node_weight(petgraph::visit::EdgeRef::source(&edge_ref)),
+                        self.graph
+                            .node_weight(petgraph::visit::EdgeRef::target(&edge_ref)),
                     ) {
-                        let edge_key = (from_node.id, to_node.id, edge_ref.weight().as_str().to_string());
+                        let edge_key = (
+                            from_node.id,
+                            to_node.id,
+                            edge_ref.weight().as_str().to_string(),
+                        );
                         if seen_edges.insert(edge_key) {
                             edges.push(CodeEdge {
                                 from_id: from_node.id,
@@ -243,8 +245,12 @@ impl GraphStore for PetGraphStore {
             .graph
             .edge_references()
             .filter_map(|edge| {
-                let from = self.graph.node_weight(petgraph::visit::EdgeRef::source(&edge))?;
-                let to = self.graph.node_weight(petgraph::visit::EdgeRef::target(&edge))?;
+                let from = self
+                    .graph
+                    .node_weight(petgraph::visit::EdgeRef::source(&edge))?;
+                let to = self
+                    .graph
+                    .node_weight(petgraph::visit::EdgeRef::target(&edge))?;
                 Some(CodeEdge {
                     from_id: from.id,
                     to_id: to.id,
@@ -268,8 +274,12 @@ impl GraphStore for PetGraphStore {
         self.graph
             .edge_references()
             .filter_map(|edge| {
-                let from = self.graph.node_weight(petgraph::visit::EdgeRef::source(&edge))?;
-                let to = self.graph.node_weight(petgraph::visit::EdgeRef::target(&edge))?;
+                let from = self
+                    .graph
+                    .node_weight(petgraph::visit::EdgeRef::source(&edge))?;
+                let to = self
+                    .graph
+                    .node_weight(petgraph::visit::EdgeRef::target(&edge))?;
                 Some(CodeEdge {
                     from_id: from.id,
                     to_id: to.id,

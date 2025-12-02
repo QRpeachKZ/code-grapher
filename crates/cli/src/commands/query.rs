@@ -96,11 +96,8 @@ impl QueryCommand {
         let embedding_model = EmbeddingModel::from_str(&self.model)?;
         let embedder = self.create_embedder(embedding_model).await?;
 
-        let vector_store = LanceDbVectorStore::new(
-            &storage_dir.join("vectors.lance"),
-            "code_nodes",
-        )
-        .await?;
+        let vector_store =
+            LanceDbVectorStore::new(&storage_dir.join("vectors.lance"), "code_nodes").await?;
 
         // Perform search (hybrid or semantic only)
         let results = if self.hybrid {
@@ -172,7 +169,9 @@ impl QueryCommand {
     fn matches_kind_filter(&self, node: &code_grapher_core::CodeNode) -> bool {
         match self.kind {
             SymbolKind::All => true,
-            SymbolKind::Function => matches!(node.kind, code_grapher_core::NodeKind::Function { .. }),
+            SymbolKind::Function => {
+                matches!(node.kind, code_grapher_core::NodeKind::Function { .. })
+            }
             SymbolKind::Class => matches!(node.kind, code_grapher_core::NodeKind::Class { .. }),
             SymbolKind::Method => matches!(node.kind, code_grapher_core::NodeKind::Method { .. }),
             SymbolKind::Module => matches!(node.kind, code_grapher_core::NodeKind::Module),
@@ -193,10 +192,7 @@ impl QueryCommand {
         }
     }
 
-    fn format_json_result(
-        &self,
-        r: &code_grapher_core::SearchResult,
-    ) -> serde_json::Value {
+    fn format_json_result(&self, r: &code_grapher_core::SearchResult) -> serde_json::Value {
         let mut result = serde_json::json!({
             "name": r.node.name,
             "qualified_name": r.node.qualified_name,
@@ -212,12 +208,16 @@ impl QueryCommand {
             DetailLevel::Minimal => {}
             DetailLevel::Summary => {
                 if let Some(ref doc) = r.node.docstring {
-                    result["docstring"] = serde_json::Value::String(
-                        doc.chars().take(200).collect::<String>(),
-                    );
+                    result["docstring"] =
+                        serde_json::Value::String(doc.chars().take(200).collect::<String>());
                 }
                 result["preview"] = serde_json::Value::String(
-                    r.node.source_code.lines().take(5).collect::<Vec<_>>().join("\n"),
+                    r.node
+                        .source_code
+                        .lines()
+                        .take(5)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
                 );
             }
             DetailLevel::Full => {
@@ -305,7 +305,11 @@ impl QueryCommand {
 
     fn extract_signature(&self, node: &code_grapher_core::CodeNode) -> String {
         match &node.kind {
-            code_grapher_core::NodeKind::Function { signature, is_async, .. } => {
+            code_grapher_core::NodeKind::Function {
+                signature,
+                is_async,
+                ..
+            } => {
                 if *is_async {
                     format!("async {}", signature)
                 } else {

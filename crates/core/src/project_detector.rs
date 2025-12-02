@@ -3,9 +3,9 @@
 //! Detects project type (Python, Rust, TypeScript) and extracts metadata
 //! from configuration files like pyproject.toml, Cargo.toml, package.json.
 
-use std::path::{Path, PathBuf};
-use std::fs;
 use crate::entities::{ProjectNodeInfo, ProjectType};
+use std::fs;
+use std::path::{Path, PathBuf};
 
 /// Result of project detection.
 #[derive(Debug, Clone)]
@@ -71,9 +71,7 @@ pub fn detect_project(root: &Path) -> DetectionResult {
 
     // Unknown project type
     DetectionResult {
-        name: root.file_name()
-            .and_then(|s| s.to_str())
-            .map(String::from),
+        name: root.file_name().and_then(|s| s.to_str()).map(String::from),
         ..Default::default()
     }
 }
@@ -118,8 +116,7 @@ fn detect_rust(root: &Path) -> Option<DetectionResult> {
 
     // Detect lib/bin
     let has_lib = root.join("src/lib.rs").exists();
-    let has_bin = root.join("src/main.rs").exists()
-        || root.join("src/bin").exists();
+    let has_bin = root.join("src/main.rs").exists() || root.join("src/bin").exists();
 
     // Detect framework from dependencies
     let framework = detect_rust_framework(&content);
@@ -407,7 +404,8 @@ description = "A test project"
 [dependencies]
 axum = "0.7"
 "#,
-        ).unwrap();
+        )
+        .unwrap();
 
         // Create src/main.rs
         fs::create_dir_all(root.join("src")).unwrap();
@@ -439,7 +437,8 @@ description = "A Python project"
 [project.dependencies]
 fastapi = "^0.100"
 "#,
-        ).unwrap();
+        )
+        .unwrap();
 
         let result = detect_project(root);
 
@@ -465,11 +464,15 @@ fastapi = "^0.100"
     "next": "^14.0.0"
   }
 }"#,
-        ).unwrap();
+        )
+        .unwrap();
 
         let result = detect_project(root);
 
-        assert!(matches!(result.project_type, ProjectType::TypeScript { .. }));
+        assert!(matches!(
+            result.project_type,
+            ProjectType::TypeScript { .. }
+        ));
         assert_eq!(result.name, Some("my-ts-project".to_string()));
         assert_eq!(result.version, Some("2.0.0".to_string()));
         assert_eq!(result.framework, Some("Next.js".to_string()));
@@ -494,8 +497,14 @@ name = "test-project"
 version = "1.0.0"
 "#;
 
-        assert_eq!(extract_toml_string(content, "name"), Some("test-project".to_string()));
-        assert_eq!(extract_toml_string(content, "version"), Some("1.0.0".to_string()));
+        assert_eq!(
+            extract_toml_string(content, "name"),
+            Some("test-project".to_string())
+        );
+        assert_eq!(
+            extract_toml_string(content, "version"),
+            Some("1.0.0".to_string())
+        );
         assert_eq!(extract_toml_string(content, "missing"), None);
     }
 
@@ -503,8 +512,14 @@ version = "1.0.0"
     fn test_extract_json_string() {
         let content = r#"{"name": "test", "version": "1.0"}"#;
 
-        assert_eq!(extract_json_string(content, "name"), Some("test".to_string()));
-        assert_eq!(extract_json_string(content, "version"), Some("1.0".to_string()));
+        assert_eq!(
+            extract_json_string(content, "name"),
+            Some("test".to_string())
+        );
+        assert_eq!(
+            extract_json_string(content, "version"),
+            Some("1.0".to_string())
+        );
         assert_eq!(extract_json_string(content, "missing"), None);
     }
 

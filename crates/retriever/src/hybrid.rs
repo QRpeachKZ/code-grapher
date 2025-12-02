@@ -1,6 +1,6 @@
-use code_grapher_core::{Embedder, Result, SearchResult, TextStore, VectorStore};
 use crate::fusion::ReciprocalRankFusion;
 use crate::reranker::Reranker;
+use code_grapher_core::{Embedder, Result, SearchResult, TextStore, VectorStore};
 use std::sync::Arc;
 
 /// Hybrid search combining BM25 lexical search with semantic vector search
@@ -328,7 +328,10 @@ mod tests {
         let text_store = MockTextStore::new();
 
         let node = create_test_node("calculate_tax");
-        vector_store.upsert(&[node.clone()], &[vec![0.5; 384]]).await.unwrap();
+        vector_store
+            .upsert(&[node.clone()], &[vec![0.5; 384]])
+            .await
+            .unwrap();
         text_store.index(&[node.clone()]).await.unwrap();
 
         let hybrid = HybridSearch::new(&embedder, &vector_store, &text_store);
@@ -344,11 +347,14 @@ mod tests {
         let text_store = MockTextStore::new();
 
         let node = create_test_node("test_func");
-        vector_store.upsert(&[node.clone()], &[vec![0.5; 384]]).await.unwrap();
+        vector_store
+            .upsert(&[node.clone()], &[vec![0.5; 384]])
+            .await
+            .unwrap();
         text_store.index(&[node.clone()]).await.unwrap();
 
-        let hybrid = HybridSearch::new(&embedder, &vector_store, &text_store)
-            .with_weights(2.0, 1.0);
+        let hybrid =
+            HybridSearch::new(&embedder, &vector_store, &text_store).with_weights(2.0, 1.0);
 
         let results = hybrid.search("test", 5).await.unwrap();
         assert!(!results.is_empty());

@@ -86,9 +86,7 @@ impl DependencyInfo {
                     _ => Some(format!("https://pypi.org/project/{library}/")),
                 }
             }
-            "rust" => {
-                Some(format!("https://docs.rs/{library}/latest/"))
-            }
+            "rust" => Some(format!("https://docs.rs/{library}/latest/")),
             _ => None,
         }
     }

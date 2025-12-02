@@ -167,7 +167,8 @@ impl ImpactAnalyzer {
         }
 
         // Analyze inheritors (who inherits from this class?)
-        let inheritors = graph_store.neighbors(node_id, Direction::Incoming, Some(EdgeKind::Inherits));
+        let inheritors =
+            graph_store.neighbors(node_id, Direction::Incoming, Some(EdgeKind::Inherits));
         for inheritor_id in inheritors {
             if visited.contains(&inheritor_id) {
                 continue;
@@ -216,12 +217,25 @@ impl ImpactAnalyzer {
 
         // Calculate stats
         let stats = ImpactStats {
-            direct_callers: direct_impacts.iter().filter(|i| i.impact_type == ImpactType::Caller).count(),
-            direct_callees: direct_impacts.iter().filter(|i| i.impact_type == ImpactType::Callee).count(),
-            inheritors: direct_impacts.iter().filter(|i| i.impact_type == ImpactType::Inheritor).count(),
+            direct_callers: direct_impacts
+                .iter()
+                .filter(|i| i.impact_type == ImpactType::Caller)
+                .count(),
+            direct_callees: direct_impacts
+                .iter()
+                .filter(|i| i.impact_type == ImpactType::Callee)
+                .count(),
+            inheritors: direct_impacts
+                .iter()
+                .filter(|i| i.impact_type == ImpactType::Inheritor)
+                .count(),
             files_affected: files_affected.len(),
             total_affected: direct_impacts.len() + transitive_impacts.len(),
-            max_depth: transitive_impacts.iter().map(|i| i.distance).max().unwrap_or(1),
+            max_depth: transitive_impacts
+                .iter()
+                .map(|i| i.distance)
+                .max()
+                .unwrap_or(1),
         };
 
         // Assess overall risk
@@ -241,6 +255,7 @@ impl ImpactAnalyzer {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn find_transitive_impacts<G: GraphStore + ?Sized>(
         graph_store: &G,
         node_id: NodeId,
@@ -317,16 +332,22 @@ impl ImpactAnalyzer {
         transitive: &[ImpactedSymbol],
     ) -> RiskLevel {
         // Count high-risk impacts
-        let high_risk_count = direct.iter()
+        let high_risk_count = direct
+            .iter()
             .chain(transitive.iter())
             .filter(|i| i.risk >= RiskLevel::High)
             .count();
 
         // Classes with inheritors are higher risk
-        let has_inheritors = direct.iter().any(|i| i.impact_type == ImpactType::Inheritor);
+        let has_inheritors = direct
+            .iter()
+            .any(|i| i.impact_type == ImpactType::Inheritor);
 
         // Many callers = higher risk
-        let caller_count = direct.iter().filter(|i| i.impact_type == ImpactType::Caller).count();
+        let caller_count = direct
+            .iter()
+            .filter(|i| i.impact_type == ImpactType::Caller)
+            .count();
 
         // Public API changes are critical
         let is_public = !node.name.starts_with('_');
@@ -374,9 +395,10 @@ impl ImpactAnalyzer {
             ));
         }
 
-        let test_count = impacts.iter().filter(|i| {
-            i.name.starts_with("test_") || i.name.contains("_test")
-        }).count();
+        let test_count = impacts
+            .iter()
+            .filter(|i| i.name.starts_with("test_") || i.name.contains("_test"))
+            .count();
 
         if test_count > 0 {
             recommendations.push(format!(
@@ -386,9 +408,8 @@ impl ImpactAnalyzer {
         }
 
         if test_count == 0 && stats.direct_callers > 0 {
-            recommendations.push(
-                "No tests detected: Consider adding tests before refactoring".to_string()
-            );
+            recommendations
+                .push("No tests detected: Consider adding tests before refactoring".to_string());
         }
 
         if recommendations.is_empty() {
@@ -400,10 +421,7 @@ impl ImpactAnalyzer {
 
     /// Format impact analysis for display
     pub fn format_analysis(analysis: &ImpactAnalysis) -> String {
-        let mut output = format!(
-            "🔍 Change Impact Analysis: {}\n",
-            analysis.target_symbol
-        );
+        let mut output = format!("🔍 Change Impact Analysis: {}\n", analysis.target_symbol);
         output.push_str(&format!(
             "Overall Risk: {}\n\n",
             analysis.risk_level.as_str()
@@ -411,11 +429,23 @@ impl ImpactAnalyzer {
 
         // Stats summary
         output.push_str("📊 Impact Summary:\n");
-        output.push_str(&format!("  • {} direct callers\n", analysis.stats.direct_callers));
-        output.push_str(&format!("  • {} direct callees\n", analysis.stats.direct_callees));
+        output.push_str(&format!(
+            "  • {} direct callers\n",
+            analysis.stats.direct_callers
+        ));
+        output.push_str(&format!(
+            "  • {} direct callees\n",
+            analysis.stats.direct_callees
+        ));
         output.push_str(&format!("  • {} inheritors\n", analysis.stats.inheritors));
-        output.push_str(&format!("  • {} files affected\n", analysis.stats.files_affected));
-        output.push_str(&format!("  • {} total symbols affected\n\n", analysis.stats.total_affected));
+        output.push_str(&format!(
+            "  • {} files affected\n",
+            analysis.stats.files_affected
+        ));
+        output.push_str(&format!(
+            "  • {} total symbols affected\n\n",
+            analysis.stats.total_affected
+        ));
 
         // Direct impacts
         if !analysis.direct_impacts.is_empty() {
@@ -427,7 +457,11 @@ impl ImpactAnalyzer {
                     impact.risk.as_str(),
                     impact.qualified_name,
                     impact.impact_type.label(),
-                    impact.file_path.split('/').last().unwrap_or(&impact.file_path),
+                    impact
+                        .file_path
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(&impact.file_path),
                     impact.line
                 ));
             }
@@ -491,11 +525,7 @@ mod tests {
         let impacts: Vec<ImpactedSymbol> = vec![];
         let stats = ImpactStats::default();
 
-        let recs = ImpactAnalyzer::generate_recommendations(
-            &create_test_node(),
-            &impacts,
-            &stats,
-        );
+        let recs = ImpactAnalyzer::generate_recommendations(&create_test_node(), &impacts, &stats);
 
         assert!(!recs.is_empty());
         assert!(recs[0].contains("Low impact") || recs[0].contains("safe"));
@@ -509,11 +539,7 @@ mod tests {
             ..Default::default()
         };
 
-        let recs = ImpactAnalyzer::generate_recommendations(
-            &create_test_node(),
-            &impacts,
-            &stats,
-        );
+        let recs = ImpactAnalyzer::generate_recommendations(&create_test_node(), &impacts, &stats);
 
         assert!(recs.iter().any(|r| r.contains("fan-in")));
     }

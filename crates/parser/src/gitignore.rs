@@ -1,6 +1,6 @@
+use code_grapher_core::CodeGrapherError;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use std::path::Path;
-use code_grapher_core::CodeGrapherError;
 
 /// Wrapper around gitignore parsing
 pub struct GitignoreFilter {
@@ -33,13 +33,14 @@ impl GitignoreFilter {
         let _ = builder.add_line(None, "dist/");
         let _ = builder.add_line(None, "build/");
 
-        let gitignore = builder.build()
-            .map_err(|e| CodeGrapherError::ParseError {
-                path: gitignore_path.display().to_string(),
-                reason: format!("Failed to parse .gitignore: {e}"),
-            })?;
+        let gitignore = builder.build().map_err(|e| CodeGrapherError::ParseError {
+            path: gitignore_path.display().to_string(),
+            reason: format!("Failed to parse .gitignore: {e}"),
+        })?;
 
-        Ok(Self { gitignore: Some(gitignore) })
+        Ok(Self {
+            gitignore: Some(gitignore),
+        })
     }
 
     /// Check if a path should be ignored
@@ -55,7 +56,7 @@ impl GitignoreFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    
 
     #[test]
     fn test_gitignore_filter_creation() {

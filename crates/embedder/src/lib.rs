@@ -1,18 +1,18 @@
-pub mod onnx;
-pub mod nomic;
-pub mod tokenizer;
-pub mod model_loader;
-pub mod profiles;
 pub mod download;
+pub mod model_loader;
+pub mod nomic;
+pub mod onnx;
+pub mod profiles;
+pub mod tokenizer;
 
-pub use onnx::OnnxEmbedder;
-pub use nomic::NomicEmbedder;
-pub use tokenizer::CodeTokenizer;
-pub use model_loader::{EmbeddingModelConfig, EmbeddingModelLoader, ModelQuantization};
-pub use profiles::{EmbedderConfig, RerankerConfig, ModelInfo, HardwareProfileExt};
 pub use download::ModelDownloader;
+pub use model_loader::{EmbeddingModelConfig, EmbeddingModelLoader, ModelQuantization};
+pub use nomic::NomicEmbedder;
+pub use onnx::OnnxEmbedder;
+pub use profiles::{EmbedderConfig, HardwareProfileExt, ModelInfo, RerankerConfig};
+pub use tokenizer::CodeTokenizer;
 
-use code_grapher_core::{Embedder, Result, CodeGrapherError};
+use code_grapher_core::{CodeGrapherError, Embedder, Result};
 use std::sync::Arc;
 use tracing::info;
 
@@ -79,7 +79,10 @@ impl EmbeddingModel {
 
     /// Check if this model uses ONNX (and thus can use CoreML)
     pub fn uses_onnx(&self) -> bool {
-        matches!(self, EmbeddingModel::BgeSmall | EmbeddingModel::BgeBase | EmbeddingModel::BgeM3)
+        matches!(
+            self,
+            EmbeddingModel::BgeSmall | EmbeddingModel::BgeBase | EmbeddingModel::BgeM3
+        )
     }
 
     /// Check if this model supports sparse (lexical) embeddings
@@ -147,10 +150,7 @@ pub async fn create_embedder_with_quantization(
         EmbeddingModel::BgeBase => {
             // Default to FP16 for balance between speed and size
             let quant = quantization.unwrap_or(ModelQuantization::FP16);
-            info!(
-                "Loading BGE-base with {} quantization",
-                quant.as_str()
-            );
+            info!("Loading BGE-base with {} quantization", quant.as_str());
 
             let config = if quant == ModelQuantization::FP32 {
                 EmbeddingModelConfig::bge_base_onnx()
@@ -164,7 +164,8 @@ pub async fn create_embedder_with_quantization(
         }
         EmbeddingModel::BgeM3 => {
             // Use FP16 version for better ANE performance on Apple Silicon
-            let use_fp16 = quantization.unwrap_or(ModelQuantization::FP16) == ModelQuantization::FP16;
+            let use_fp16 =
+                quantization.unwrap_or(ModelQuantization::FP16) == ModelQuantization::FP16;
 
             #[cfg(target_os = "macos")]
             let config = if use_fp16 {

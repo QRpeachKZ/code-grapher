@@ -1,8 +1,8 @@
+use crate::chunking::CodeChunk;
+use crate::comments::{CommentCollection, DocType, FrontMatter, MarkdownSection};
+use crate::docstring::ParsedDocstring;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use crate::docstring::ParsedDocstring;
-use crate::comments::{CommentCollection, DocType, FrontMatter, MarkdownSection};
-use crate::chunking::CodeChunk;
 
 /// Unique identifier for a node (UUID v4)
 pub type NodeId = uuid::Uuid;
@@ -20,10 +20,10 @@ pub struct Span {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum MethodKind {
     Instance,
-    Class,      // @classmethod
-    Static,     // @staticmethod
-    Property,   // @property
-    Dunder,     // __init__, __str__, etc.
+    Class,    // @classmethod
+    Static,   // @staticmethod
+    Property, // @property
+    Dunder,   // __init__, __str__, etc.
 }
 
 /// Kind of code node with type-specific metadata
@@ -106,16 +106,16 @@ impl NodeKind {
 pub struct CodeNode {
     pub id: NodeId,
     pub kind: NodeKind,
-    pub name: String,                 // "MyClass", "my_function"
-    pub qualified_name: String,       // "mypackage.module.MyClass"
+    pub name: String,           // "MyClass", "my_function"
+    pub qualified_name: String, // "mypackage.module.MyClass"
     pub file_path: PathBuf,
     pub span: Span,
-    pub source_code: String,          // Full source code of the node
+    pub source_code: String, // Full source code of the node
     pub docstring: Option<String>,
-    pub parsed_docstring: Option<ParsedDocstring>,  // Structured docstring parsing
-    pub file_hash: String,            // SHA256 of containing file (for incremental indexing)
-    pub comments: Option<CommentCollection>,  // Parsed comments (Phase 2)
-    
+    pub parsed_docstring: Option<ParsedDocstring>, // Structured docstring parsing
+    pub file_hash: String, // SHA256 of containing file (for incremental indexing)
+    pub comments: Option<CommentCollection>, // Parsed comments (Phase 2)
+
     /// AST-based chunks of the source code
     #[serde(default)]
     pub chunks: Vec<CodeChunk>,
@@ -208,7 +208,7 @@ pub struct CodeEdge {
 #[derive(Debug, Clone)]
 pub struct SearchResult {
     pub node: CodeNode,
-    pub score: f32,  // Cosine similarity [0, 1]
+    pub score: f32, // Cosine similarity [0, 1]
 }
 
 /// Retrieval result with additional metadata
@@ -222,8 +222,8 @@ pub struct RetrievalResult {
 /// Direction for graph traversal
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
-    Incoming,  // Who calls me?
-    Outgoing,  // Who do I call?
+    Incoming, // Who calls me?
+    Outgoing, // Who do I call?
     Both,
 }
 
@@ -426,7 +426,9 @@ pub enum TransformMechanism {
 // ============================================================================
 
 /// Risk level for a change.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash, Default,
+)]
 pub enum RiskLevel {
     /// Low risk - safe to change
     #[default]
@@ -561,7 +563,10 @@ pub struct ColBERTEmbedding {
 impl ColBERTEmbedding {
     /// Create a new ColBERT embedding
     pub fn new(token_embeddings: Vec<Vec<f32>>, mask: Vec<bool>) -> Self {
-        Self { token_embeddings, mask }
+        Self {
+            token_embeddings,
+            mask,
+        }
     }
 
     /// Number of tokens
@@ -675,5 +680,492 @@ impl MultiVectorEmbedding {
     /// Get dimension of dense embedding
     pub fn dimension(&self) -> usize {
         self.dense.len()
+    }
+}
+
+// ============================================================================
+// Phase 8: HTTP Integration Detection Types
+// ============================================================================
+
+use std::collections::HashMap;
+
+/// HTTP methods for integration detection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum HttpMethod {
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+}
+
+impl HttpMethod {
+    /// Get HTTP method as uppercase string.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+            Self::Put => "PUT",
+            Self::Patch => "PATCH",
+            Self::Delete => "DELETE",
+        }
+    }
+
+    /// Parse HTTP method from string (case-insensitive).
+    ///
+    /// Returns `None` for unrecognized methods.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_uppercase().as_str() {
+            "GET" => Some(Self::Get),
+            "POST" => Some(Self::Post),
+            "PUT" => Some(Self::Put),
+            "PATCH" => Some(Self::Patch),
+            "DELETE" => Some(Self::Delete),
+            _ => None,
+        }
+    }
+}
+
+impl std::str::FromStr for HttpMethod {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s).ok_or_else(|| format!("unknown HTTP method: {}", s))
+    }
+}
+
+impl std::fmt::Display for HttpMethod {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.as_str())
+    }
+}
+
+/// Role in HTTP integration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum IntegrationRole {
+    /// Provides an endpoint (e.g., FastAPI route handler)
+    Provider,
+    /// Consumes an endpoint (e.g., httpx/requests call)
+    Consumer,
+}
+
+impl IntegrationRole {
+    /// Get role as string.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Provider => "provider",
+            Self::Consumer => "consumer",
+        }
+    }
+}
+
+impl std::fmt::Display for IntegrationRole {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.as_str())
+    }
+}
+
+/// Source location in a file.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SourceLocation {
+    /// File path
+    pub file_path: String,
+    /// Line number (1-indexed)
+    pub line: usize,
+    /// Column number (1-indexed)
+    pub column: usize,
+}
+
+impl SourceLocation {
+    /// Create a new source location.
+    pub fn new(file_path: impl Into<String>, line: usize, column: usize) -> Self {
+        Self {
+            file_path: file_path.into(),
+            line,
+            column,
+        }
+    }
+}
+
+/// Field type in a JSON schema.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FieldType {
+    /// Type name (e.g., "str", "int", "UUID", "list[OrderItem]")
+    pub type_name: String,
+    /// Whether this field is optional
+    pub is_optional: bool,
+}
+
+impl FieldType {
+    /// Create a required field type.
+    pub fn required(type_name: impl Into<String>) -> Self {
+        Self {
+            type_name: type_name.into(),
+            is_optional: false,
+        }
+    }
+
+    /// Create an optional field type.
+    pub fn optional(type_name: impl Into<String>) -> Self {
+        Self {
+            type_name: type_name.into(),
+            is_optional: true,
+        }
+    }
+}
+
+/// Simplified JSON Schema representation (for Pydantic models).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct JsonSchema {
+    /// Schema/model name (e.g., "UserCreate")
+    pub name: String,
+    /// Fields with their types
+    pub fields: HashMap<String, FieldType>,
+    /// Required field names
+    pub required: Vec<String>,
+    /// Where the model is defined
+    pub source_location: Option<SourceLocation>,
+}
+
+impl JsonSchema {
+    /// Create a new empty schema.
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            fields: HashMap::new(),
+            required: Vec::new(),
+            source_location: None,
+        }
+    }
+
+    /// Add a required field.
+    pub fn with_required_field(
+        mut self,
+        name: impl Into<String>,
+        type_name: impl Into<String>,
+    ) -> Self {
+        let field_name = name.into();
+        self.fields
+            .insert(field_name.clone(), FieldType::required(type_name));
+        self.required.push(field_name);
+        self
+    }
+
+    /// Add an optional field.
+    pub fn with_optional_field(
+        mut self,
+        name: impl Into<String>,
+        type_name: impl Into<String>,
+    ) -> Self {
+        let field_name = name.into();
+        self.fields
+            .insert(field_name, FieldType::optional(type_name));
+        self
+    }
+
+    /// Set source location.
+    pub fn with_location(mut self, location: SourceLocation) -> Self {
+        self.source_location = Some(location);
+        self
+    }
+}
+
+/// HTTP signature for matching providers and consumers.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HttpSignature {
+    /// HTTP method
+    pub method: HttpMethod,
+    /// Normalized path pattern (e.g., "/users/{id}")
+    pub path_pattern: String,
+    /// Request body schema
+    pub request_schema: Option<JsonSchema>,
+    /// Response body schema
+    pub response_schema: Option<JsonSchema>,
+    /// Semantic embedding for fuzzy matching
+    pub embedding: Option<Vec<f32>>,
+}
+
+impl HttpSignature {
+    /// Create a new HTTP signature.
+    pub fn new(method: HttpMethod, path_pattern: impl Into<String>) -> Self {
+        Self {
+            method,
+            path_pattern: path_pattern.into(),
+            request_schema: None,
+            response_schema: None,
+            embedding: None,
+        }
+    }
+
+    /// Set request schema.
+    pub fn with_request_schema(mut self, schema: JsonSchema) -> Self {
+        self.request_schema = Some(schema);
+        self
+    }
+
+    /// Set response schema.
+    pub fn with_response_schema(mut self, schema: JsonSchema) -> Self {
+        self.response_schema = Some(schema);
+        self
+    }
+
+    /// Set embedding.
+    pub fn with_embedding(mut self, embedding: Vec<f32>) -> Self {
+        self.embedding = Some(embedding);
+        self
+    }
+}
+
+/// Link from an integration point to a specific code node.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IntegrationLink {
+    /// Project identifier
+    pub project_id: String,
+    /// Node ID in the code graph
+    pub node_id: uuid::Uuid,
+    /// Function/handler name
+    pub function_name: String,
+    /// File path where the code is located
+    pub file_path: String,
+    /// Match confidence score (0.0 - 1.0)
+    pub confidence: f32,
+    /// Schema used by this endpoint/call
+    pub schema: Option<JsonSchema>,
+    /// Role (provider or consumer)
+    pub role: IntegrationRole,
+}
+
+impl IntegrationLink {
+    /// Create a new integration link.
+    pub fn new(
+        project_id: impl Into<String>,
+        node_id: uuid::Uuid,
+        function_name: impl Into<String>,
+        file_path: impl Into<String>,
+        role: IntegrationRole,
+    ) -> Self {
+        Self {
+            project_id: project_id.into(),
+            node_id,
+            function_name: function_name.into(),
+            file_path: file_path.into(),
+            confidence: 1.0,
+            schema: None,
+            role,
+        }
+    }
+
+    /// Set confidence score.
+    pub fn with_confidence(mut self, confidence: f32) -> Self {
+        self.confidence = confidence.clamp(0.0, 1.0);
+        self
+    }
+
+    /// Set schema.
+    pub fn with_schema(mut self, schema: JsonSchema) -> Self {
+        self.schema = Some(schema);
+        self
+    }
+}
+
+/// Shared integration point (reference node for matching providers/consumers).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IntegrationPoint {
+    /// Unique identifier
+    pub id: uuid::Uuid,
+    /// HTTP method
+    pub method: HttpMethod,
+    /// Normalized path pattern
+    pub path_pattern: String,
+    /// Canonical schema (merged from providers)
+    pub canonical_schema: Option<JsonSchema>,
+    /// Provider endpoints
+    pub providers: Vec<IntegrationLink>,
+    /// Consumer calls
+    pub consumers: Vec<IntegrationLink>,
+    /// Creation timestamp
+    pub created_at: chrono::DateTime<chrono::Utc>,
+    /// Last update timestamp
+    pub updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+impl IntegrationPoint {
+    /// Create a new integration point.
+    pub fn new(method: HttpMethod, path_pattern: impl Into<String>) -> Self {
+        let now = chrono::Utc::now();
+        Self {
+            id: uuid::Uuid::new_v4(),
+            method,
+            path_pattern: path_pattern.into(),
+            canonical_schema: None,
+            providers: Vec::new(),
+            consumers: Vec::new(),
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    /// Add a provider link.
+    pub fn add_provider(&mut self, link: IntegrationLink) {
+        self.providers.push(link);
+        self.updated_at = chrono::Utc::now();
+    }
+
+    /// Add a consumer link.
+    pub fn add_consumer(&mut self, link: IntegrationLink) {
+        self.consumers.push(link);
+        self.updated_at = chrono::Utc::now();
+    }
+
+    /// Check if this integration point has any links.
+    pub fn is_linked(&self) -> bool {
+        !self.providers.is_empty() || !self.consumers.is_empty()
+    }
+
+    /// Get total number of links.
+    pub fn link_count(&self) -> usize {
+        self.providers.len() + self.consumers.len()
+    }
+}
+
+/// Reference to a Pydantic model.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PydanticModelRef {
+    /// Model class name
+    pub name: String,
+    /// Module path (e.g., "app.models.user")
+    pub module_path: String,
+    /// Extracted schema
+    pub schema: JsonSchema,
+}
+
+impl PydanticModelRef {
+    /// Create a new Pydantic model reference.
+    pub fn new(
+        name: impl Into<String>,
+        module_path: impl Into<String>,
+        schema: JsonSchema,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            module_path: module_path.into(),
+            schema,
+        }
+    }
+}
+
+/// Result of detecting an HTTP endpoint (provider).
+#[derive(Debug, Clone)]
+pub struct DetectedHttpEndpoint {
+    /// HTTP method
+    pub method: HttpMethod,
+    /// Route path (e.g., "/users/{user_id}")
+    pub path: String,
+    /// Handler function node ID
+    pub handler_node_id: uuid::Uuid,
+    /// Handler function name
+    pub handler_name: String,
+    /// File where handler is defined
+    pub file_path: String,
+    /// Line number of handler definition
+    pub line_number: usize,
+    /// Request body model
+    pub request_model: Option<PydanticModelRef>,
+    /// Response model
+    pub response_model: Option<PydanticModelRef>,
+    /// Docstring/description
+    pub docstring: Option<String>,
+}
+
+impl DetectedHttpEndpoint {
+    /// Create a new detected endpoint.
+    pub fn new(
+        method: HttpMethod,
+        path: impl Into<String>,
+        handler_node_id: uuid::Uuid,
+        handler_name: impl Into<String>,
+        file_path: impl Into<String>,
+        line_number: usize,
+    ) -> Self {
+        Self {
+            method,
+            path: path.into(),
+            handler_node_id,
+            handler_name: handler_name.into(),
+            file_path: file_path.into(),
+            line_number,
+            request_model: None,
+            response_model: None,
+            docstring: None,
+        }
+    }
+
+    /// Convert to integration link.
+    pub fn to_integration_link(&self, project_id: impl Into<String>) -> IntegrationLink {
+        IntegrationLink::new(
+            project_id,
+            self.handler_node_id,
+            &self.handler_name,
+            &self.file_path,
+            IntegrationRole::Provider,
+        )
+    }
+}
+
+/// Result of detecting an HTTP call (consumer).
+#[derive(Debug, Clone)]
+pub struct DetectedHttpCall {
+    /// HTTP method
+    pub method: HttpMethod,
+    /// URL pattern (may include variables)
+    pub url_pattern: String,
+    /// Caller function node ID
+    pub caller_node_id: uuid::Uuid,
+    /// Caller function name
+    pub caller_name: String,
+    /// File where call is made
+    pub file_path: String,
+    /// Line number of call
+    pub line_number: usize,
+    /// Request body model (if any)
+    pub request_model: Option<PydanticModelRef>,
+    /// Base URL variable name (e.g., "USER_SERVICE_URL")
+    pub base_url_var: Option<String>,
+}
+
+impl DetectedHttpCall {
+    /// Create a new detected HTTP call.
+    pub fn new(
+        method: HttpMethod,
+        url_pattern: impl Into<String>,
+        caller_node_id: uuid::Uuid,
+        caller_name: impl Into<String>,
+        file_path: impl Into<String>,
+        line_number: usize,
+    ) -> Self {
+        Self {
+            method,
+            url_pattern: url_pattern.into(),
+            caller_node_id,
+            caller_name: caller_name.into(),
+            file_path: file_path.into(),
+            line_number,
+            request_model: None,
+            base_url_var: None,
+        }
+    }
+
+    /// Convert to integration link.
+    pub fn to_integration_link(&self, project_id: impl Into<String>) -> IntegrationLink {
+        IntegrationLink::new(
+            project_id,
+            self.caller_node_id,
+            &self.caller_name,
+            &self.file_path,
+            IntegrationRole::Consumer,
+        )
     }
 }

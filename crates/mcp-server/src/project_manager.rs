@@ -1,5 +1,7 @@
-use code_grapher_core::{ProjectRegistry, ProjectInfo, Result, CodeGrapherError, VectorStore, GraphStore, TextStore};
-use code_grapher_storage::{LanceDbVectorStore, TantivyTextStore, load_graph};
+use code_grapher_core::{
+    CodeGrapherError, GraphStore, ProjectInfo, ProjectRegistry, Result, TextStore, VectorStore,
+};
+use code_grapher_storage::{load_graph, LanceDbVectorStore, TantivyTextStore};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -58,35 +60,42 @@ impl ProjectManager {
         // Try fuzzy search
         let matches = registry.search(identifier);
         match matches.len() {
-            0 => {
-                Err(CodeGrapherError::SymbolNotFound {
-                    symbol: format!("Project '{}' not found", identifier),
-                })
-            }
+            0 => Err(CodeGrapherError::SymbolNotFound {
+                symbol: format!("Project '{}' not found", identifier),
+            }),
             1 => {
                 let project = matches[0].clone();
                 let mut current = self.current_project.write().await;
                 *current = Some(project.id.clone());
-                info!("Selected project: {} ({}) via fuzzy match", project.name, project.id);
+                info!(
+                    "Selected project: {} ({}) via fuzzy match",
+                    project.name, project.id
+                );
                 Ok(project)
             }
             _ => {
                 let names: Vec<_> = matches.iter().map(|p| p.name.as_str()).collect();
-                Err(CodeGrapherError::McpError(
-                    format!("Multiple projects match '{}': {}", identifier, names.join(", ")),
-                ))
+                Err(CodeGrapherError::McpError(format!(
+                    "Multiple projects match '{}': {}",
+                    identifier,
+                    names.join(", ")
+                )))
             }
         }
     }
 
     /// Get the currently selected project
     pub async fn get_current_project(&self) -> Result<ProjectInfo> {
-        let project_id = self.current_project.read().await
+        let project_id = self
+            .current_project
+            .read()
+            .await
             .clone()
             .ok_or_else(|| CodeGrapherError::McpError("No project selected".to_string()))?;
 
         let registry = self.registry.read().await;
-        registry.find_by_id(&project_id)
+        registry
+            .find_by_id(&project_id)
             .cloned()
             .ok_or_else(|| CodeGrapherError::SymbolNotFound {
                 symbol: format!("Project {} not found in registry", project_id),
@@ -114,11 +123,11 @@ impl ProjectManager {
 
         // Get project info from registry
         let registry = self.registry.read().await;
-        let project_info = registry.find_by_id(project_id)
-            .cloned()
-            .ok_or_else(|| CodeGrapherError::SymbolNotFound {
+        let project_info = registry.find_by_id(project_id).cloned().ok_or_else(|| {
+            CodeGrapherError::SymbolNotFound {
                 symbol: format!("Project {} not found", project_id),
-            })?;
+            }
+        })?;
 
         drop(registry); // Release read lock
 
@@ -146,7 +155,10 @@ impl ProjectManager {
                     Some(Arc::new(RwLock::new(store)))
                 }
                 Err(e) => {
-                    warn!("Failed to load Tantivy text store (hybrid search disabled): {}", e);
+                    warn!(
+                        "Failed to load Tantivy text store (hybrid search disabled): {}",
+                        e
+                    );
                     None
                 }
             }
@@ -183,10 +195,9 @@ impl ProjectManager {
             loaded.insert(project_id.to_string(), loaded_project.clone());
         }
 
-        info!("Loaded project: {} ({} nodes, {} edges)",
-            project_info.name,
-            project_info.node_count,
-            project_info.edge_count
+        info!(
+            "Loaded project: {} ({} nodes, {} edges)",
+            project_info.name, project_info.node_count, project_info.edge_count
         );
 
         Ok(loaded_project)
@@ -194,7 +205,10 @@ impl ProjectManager {
 
     /// Get the current loaded project, or load it if needed
     pub async fn get_current_loaded(&self) -> Result<LoadedProject> {
-        let project_id = self.current_project.read().await
+        let project_id = self
+            .current_project
+            .read()
+            .await
             .clone()
             .ok_or_else(|| CodeGrapherError::McpError("No project selected".to_string()))?;
 

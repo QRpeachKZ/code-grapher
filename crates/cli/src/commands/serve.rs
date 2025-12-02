@@ -2,7 +2,7 @@ use anyhow::Result;
 use clap::Args;
 use code_grapher_core::ProjectRegistry;
 use code_grapher_embedder::{create_embedder, EmbeddingModel};
-use code_grapher_mcp_server::{StdioServer, ToolRegistry, ProjectManager};
+use code_grapher_mcp_server::{ProjectManager, StdioServer, ToolRegistry};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -37,7 +37,10 @@ impl ServeCommand {
                 registry
             }
             Err(e) => {
-                eprintln!("Failed to load project registry: {}, using empty registry", e);
+                eprintln!(
+                    "Failed to load project registry: {}, using empty registry",
+                    e
+                );
                 ProjectRegistry::new()
             }
         };
@@ -48,8 +51,11 @@ impl ServeCommand {
         let embedding_model = EmbeddingModel::from_str(&self.model)
             .map_err(|e| anyhow::anyhow!("Invalid embedding model: {}", e))?;
 
-        eprintln!("Using embedding model: {} ({} dimensions)",
-              embedding_model.as_str(), embedding_model.dimension());
+        eprintln!(
+            "Using embedding model: {} ({} dimensions)",
+            embedding_model.as_str(),
+            embedding_model.dimension()
+        );
 
         // Create ProjectManager for multi-project support
         let embedder = create_embedder(embedding_model).await?;
@@ -71,13 +77,18 @@ impl ServeCommand {
         // Try to find matching project in registry
         let matching_project = {
             let registry_read = project_registry_arc.read().await;
-            registry_read.projects.values()
+            registry_read
+                .projects
+                .values()
                 .cloned()
                 .find(|p| p.root_path == project_path_canonical)
         };
 
         if let Some(project_info) = matching_project {
-            eprintln!("Found registered project: {} ({})", project_info.name, project_info.id);
+            eprintln!(
+                "Found registered project: {} ({})",
+                project_info.name, project_info.id
+            );
             project_manager.select_project(&project_info.name).await?;
         } else {
             // Project not in registry, try to index it
@@ -104,7 +115,9 @@ impl ServeCommand {
             // Now select the project
             let matching_project = {
                 let registry_read = project_registry_arc.read().await;
-                registry_read.projects.values()
+                registry_read
+                    .projects
+                    .values()
                     .cloned()
                     .find(|p| p.root_path == project_path_canonical)
             };

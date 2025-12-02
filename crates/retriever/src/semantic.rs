@@ -31,11 +31,8 @@ impl<'a> SemanticSearch<'a> {
     ) -> Result<Vec<SearchResult>> {
         let results = self.search(query, k * 2).await?;
 
-        let filtered: Vec<SearchResult> = results
-            .into_iter()
-            .filter(|r| filter(r))
-            .take(k)
-            .collect();
+        let filtered: Vec<SearchResult> =
+            results.into_iter().filter(|r| filter(r)).take(k).collect();
 
         Ok(filtered)
     }

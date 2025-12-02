@@ -13,16 +13,43 @@ const ENTRY_POINT_PATTERNS: &[&str] = &[
 
 /// Test function patterns (should be excluded from dead code analysis).
 const TEST_PATTERNS: &[&str] = &[
-    "test_", "_test", "Test", "setUp", "tearDown", "setUpClass", "tearDownClass",
-    "setup", "teardown", "fixture",
+    "test_",
+    "_test",
+    "Test",
+    "setUp",
+    "tearDown",
+    "setUpClass",
+    "tearDownClass",
+    "setup",
+    "teardown",
+    "fixture",
 ];
 
 /// Framework hook patterns (should not be flagged as dead code).
 const HOOK_PATTERNS: &[&str] = &[
-    "__init__", "__new__", "__del__", "__enter__", "__exit__", "__call__",
-    "__iter__", "__next__", "__getattr__", "__setattr__", "__getitem__",
-    "__setitem__", "__len__", "__str__", "__repr__", "__eq__", "__hash__",
-    "on_", "handle_", "process_", "do_", "before_", "after_",
+    "__init__",
+    "__new__",
+    "__del__",
+    "__enter__",
+    "__exit__",
+    "__call__",
+    "__iter__",
+    "__next__",
+    "__getattr__",
+    "__setattr__",
+    "__getitem__",
+    "__setitem__",
+    "__len__",
+    "__str__",
+    "__repr__",
+    "__eq__",
+    "__hash__",
+    "on_",
+    "handle_",
+    "process_",
+    "do_",
+    "before_",
+    "after_",
 ];
 
 /// Result of dead code analysis for a single symbol.
@@ -142,7 +169,8 @@ impl DeadCodeDetector {
             }
 
             // Get incoming call edges
-            let callers = graph_store.neighbors(node.id, Direction::Incoming, Some(EdgeKind::Calls));
+            let callers =
+                graph_store.neighbors(node.id, Direction::Incoming, Some(EdgeKind::Calls));
             let caller_count = callers.len();
 
             // Skip if it has callers
@@ -316,7 +344,10 @@ impl DeadCodeDetector {
                 let inheritors =
                     graph_store.neighbors(parent_id, Direction::Incoming, Some(EdgeKind::Inherits));
                 if !inheritors.is_empty() {
-                    caveats.push(format!("Parent class has {} subclass(es)", inheritors.len()));
+                    caveats.push(format!(
+                        "Parent class has {} subclass(es)",
+                        inheritors.len()
+                    ));
                 }
             }
         }
@@ -468,10 +499,7 @@ mod tests {
 
         let result = DeadCodeDetector::find_dead_code(&store, "all", "low", false, 50);
 
-        let private_result = result
-            .results
-            .iter()
-            .find(|r| r.name == "_private_helper");
+        let private_result = result.results.iter().find(|r| r.name == "_private_helper");
         let public_result = result.results.iter().find(|r| r.name == "public_api");
 
         // Private should have higher confidence

@@ -2,7 +2,6 @@
 ///
 /// Supports multiple embedding models via ONNX format with CoreML acceleration
 /// on Apple Silicon (5-10x speedup vs CPU) and CPU fallback on other platforms.
-
 use async_trait::async_trait;
 use code_grapher_core::{CodeGrapherError, Embedder, Result};
 use ort::session::{builder::GraphOptimizationLevel, Session};
@@ -38,11 +37,7 @@ impl OnnxEmbedder {
     /// * `model_path` - Path to ONNX model file (e.g., model.onnx)
     /// * `tokenizer_path` - Path to tokenizer.json
     /// * `config` - Model configuration (dimensions, max_length, etc.)
-    pub fn new(
-        model_path: &Path,
-        tokenizer_path: &Path,
-        config: EmbedderConfig,
-    ) -> Result<Self> {
+    pub fn new(model_path: &Path, tokenizer_path: &Path, config: EmbedderConfig) -> Result<Self> {
         debug!("Initializing ONNX embedder: {}", config.model_id);
         debug!("Model path: {:?}", model_path);
         debug!("Tokenizer path: {:?}", tokenizer_path);
@@ -56,7 +51,9 @@ impl OnnxEmbedder {
         let session = Self::create_session(model_path)?;
 
         // Check if model has token_type_ids input (BERT-based models have it, XLM-RoBERTa/BGE-M3 don't)
-        let has_token_type_ids = session.inputs.iter()
+        let has_token_type_ids = session
+            .inputs
+            .iter()
             .any(|input| input.name == "token_type_ids");
 
         debug!(
@@ -112,10 +109,7 @@ impl OnnxEmbedder {
             })?
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(|e| {
-                CodeGrapherError::EmbeddingError(format!(
-                    "Failed to set optimization level: {}",
-                    e
-                ))
+                CodeGrapherError::EmbeddingError(format!("Failed to set optimization level: {}", e))
             })?;
 
         // Try CoreML with Neural Engine + CPU (best performance on Apple Silicon)
@@ -153,9 +147,9 @@ impl OnnxEmbedder {
             debug!("CoreML not available, using CPU execution provider");
         }
 
-        builder.commit_from_file(model_path).map_err(|e| {
-            CodeGrapherError::EmbeddingError(format!("Failed to load model: {}", e))
-        })
+        builder
+            .commit_from_file(model_path)
+            .map_err(|e| CodeGrapherError::EmbeddingError(format!("Failed to load model: {}", e)))
     }
 
     /// Get cache directory for CoreML compiled models
@@ -184,10 +178,7 @@ impl OnnxEmbedder {
             })?
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(|e| {
-                CodeGrapherError::EmbeddingError(format!(
-                    "Failed to set optimization level: {}",
-                    e
-                ))
+                CodeGrapherError::EmbeddingError(format!("Failed to set optimization level: {}", e))
             })?
             .commit_from_file(model_path)
             .map_err(|e| CodeGrapherError::EmbeddingError(format!("Failed to load model: {}", e)))
@@ -195,18 +186,29 @@ impl OnnxEmbedder {
 
     /// Tokenize text into input tensors with optional fixed-length padding for ANE
     fn tokenize(&self, text: &str) -> Result<(Vec<i64>, Vec<i64>, Vec<i64>)> {
-        let encoding = self.tokenizer
+        let encoding = self
+            .tokenizer
             .encode(text, true)
             .map_err(|e| CodeGrapherError::EmbeddingError(format!("Tokenization failed: {}", e)))?;
 
         let mut input_ids: Vec<i64> = encoding.get_ids().iter().map(|&id| id as i64).collect();
-        let mut attention_mask: Vec<i64> = encoding.get_attention_mask().iter().map(|&m| m as i64).collect();
-        let mut token_type_ids: Vec<i64> = encoding.get_type_ids().iter().map(|&t| t as i64).collect();
+        let mut attention_mask: Vec<i64> = encoding
+            .get_attention_mask()
+            .iter()
+            .map(|&m| m as i64)
+            .collect();
+        let mut token_type_ids: Vec<i64> =
+            encoding.get_type_ids().iter().map(|&t| t as i64).collect();
 
         // Apply fixed-length padding for ANE optimization
         if self.use_fixed_length {
             let target_len = FIXED_SEQ_LENGTH.min(self.config.max_length);
-            self.pad_to_length(&mut input_ids, &mut attention_mask, &mut token_type_ids, target_len);
+            self.pad_to_length(
+                &mut input_ids,
+                &mut attention_mask,
+                &mut token_type_ids,
+                target_len,
+            );
         }
 
         Ok((input_ids, attention_mask, token_type_ids))
@@ -238,26 +240,30 @@ impl OnnxEmbedder {
     }
 
     /// Run inference on tokenized input (ORT 2.0 allows immutable session.run())
-    fn run_inference(&self, input_ids: &[i64], attention_mask: &[i64], token_type_ids: &[i64]) -> Result<Vec<f32>> {
+    fn run_inference(
+        &self,
+        input_ids: &[i64],
+        attention_mask: &[i64],
+        token_type_ids: &[i64],
+    ) -> Result<Vec<f32>> {
         use ndarray::Array2;
         use ort::value::Value;
 
         let seq_len = input_ids.len();
 
         // Create ndarray tensors (ORT 2.0 uses ndarray views)
-        let input_ids_array = Array2::from_shape_vec(
-            (1, seq_len),
-            input_ids.to_vec()
-        ).map_err(|e| {
-            CodeGrapherError::EmbeddingError(format!("Failed to create input_ids array: {}", e))
-        })?;
+        let input_ids_array =
+            Array2::from_shape_vec((1, seq_len), input_ids.to_vec()).map_err(|e| {
+                CodeGrapherError::EmbeddingError(format!("Failed to create input_ids array: {}", e))
+            })?;
 
-        let attention_mask_array = Array2::from_shape_vec(
-            (1, seq_len),
-            attention_mask.to_vec()
-        ).map_err(|e| {
-            CodeGrapherError::EmbeddingError(format!("Failed to create attention_mask array: {}", e))
-        })?;
+        let attention_mask_array = Array2::from_shape_vec((1, seq_len), attention_mask.to_vec())
+            .map_err(|e| {
+                CodeGrapherError::EmbeddingError(format!(
+                    "Failed to create attention_mask array: {}",
+                    e
+                ))
+            })?;
 
         // Create ORT values from owned ndarray (ORT 2.0 requires owned data, not views)
         let input_ids_value = Value::from_array(input_ids_array).map_err(|e| {
@@ -265,27 +271,36 @@ impl OnnxEmbedder {
         })?;
 
         let attention_mask_value = Value::from_array(attention_mask_array).map_err(|e| {
-            CodeGrapherError::EmbeddingError(format!("Failed to create attention_mask value: {}", e))
+            CodeGrapherError::EmbeddingError(format!(
+                "Failed to create attention_mask value: {}",
+                e
+            ))
         })?;
 
         // Run inference and extract data within mutex scope
         let (shape_usize, data_owned) = {
-            let mut session = self.session.lock()
-                .map_err(|e| CodeGrapherError::EmbeddingError(format!("Failed to lock session: {}", e)))?;
+            let mut session = self.session.lock().map_err(|e| {
+                CodeGrapherError::EmbeddingError(format!("Failed to lock session: {}", e))
+            })?;
 
             // Build inputs based on model requirements
             // BERT-based models need token_type_ids, XLM-RoBERTa/BGE-M3 don't
             let outputs = if self.has_token_type_ids {
-                let token_type_ids_array = Array2::from_shape_vec(
-                    (1, seq_len),
-                    token_type_ids.to_vec()
-                ).map_err(|e| {
-                    CodeGrapherError::EmbeddingError(format!("Failed to create token_type_ids array: {}", e))
-                })?;
+                let token_type_ids_array =
+                    Array2::from_shape_vec((1, seq_len), token_type_ids.to_vec()).map_err(|e| {
+                        CodeGrapherError::EmbeddingError(format!(
+                            "Failed to create token_type_ids array: {}",
+                            e
+                        ))
+                    })?;
 
-                let token_type_ids_value = Value::from_array(token_type_ids_array).map_err(|e| {
-                    CodeGrapherError::EmbeddingError(format!("Failed to create token_type_ids value: {}", e))
-                })?;
+                let token_type_ids_value =
+                    Value::from_array(token_type_ids_array).map_err(|e| {
+                        CodeGrapherError::EmbeddingError(format!(
+                            "Failed to create token_type_ids value: {}",
+                            e
+                        ))
+                    })?;
 
                 session.run(ort::inputs![
                     "input_ids" => input_ids_value,
@@ -298,7 +313,8 @@ impl OnnxEmbedder {
                     "input_ids" => input_ids_value,
                     "attention_mask" => attention_mask_value,
                 ])
-            }.map_err(|e| CodeGrapherError::EmbeddingError(format!("Inference failed: {}", e)))?;
+            }
+            .map_err(|e| CodeGrapherError::EmbeddingError(format!("Inference failed: {}", e)))?;
 
             // Extract embeddings from output (ORT 2.0 API)
             // Try common output names: last_hidden_state, sentence_embedding, or first output
@@ -314,12 +330,15 @@ impl OnnxEmbedder {
                         None
                     }
                 })
-                .ok_or_else(|| CodeGrapherError::EmbeddingError("No output tensor found".to_string()))?;
+                .ok_or_else(|| {
+                    CodeGrapherError::EmbeddingError("No output tensor found".to_string())
+                })?;
 
             // Extract tensor data (use try_extract_tensor in ORT 2.0)
             // Returns (&Shape, &[f32]) tuple
-            let (shape, data) = output_value.try_extract_tensor::<f32>()
-                .map_err(|e| CodeGrapherError::EmbeddingError(format!("Failed to extract tensor: {}", e)))?;
+            let (shape, data) = output_value.try_extract_tensor::<f32>().map_err(|e| {
+                CodeGrapherError::EmbeddingError(format!("Failed to extract tensor: {}", e))
+            })?;
 
             // Convert shape from &[i64] to Vec<usize> and clone data
             let shape_usize: Vec<usize> = shape.as_ref().iter().map(|&x| x as usize).collect();
@@ -340,11 +359,17 @@ impl OnnxEmbedder {
     }
 
     /// Mean pooling with attention mask (for raw tensor data from ORT)
-    fn mean_pool_raw(&self, shape: &[usize], data: &[f32], attention_mask: &[i64]) -> Result<Vec<f32>> {
+    fn mean_pool_raw(
+        &self,
+        shape: &[usize],
+        data: &[f32],
+        attention_mask: &[i64],
+    ) -> Result<Vec<f32>> {
         // Shape is [batch_size, seq_len, hidden_size]
         if shape.len() != 3 {
             return Err(CodeGrapherError::EmbeddingError(format!(
-                "Expected 3D tensor, got {}D", shape.len()
+                "Expected 3D tensor, got {}D",
+                shape.len()
             )));
         }
 
@@ -354,7 +379,8 @@ impl OnnxEmbedder {
 
         if batch_size != 1 {
             return Err(CodeGrapherError::EmbeddingError(format!(
-                "Expected batch size 1, got {}", batch_size
+                "Expected batch size 1, got {}",
+                batch_size
             )));
         }
 
@@ -441,8 +467,8 @@ mod tests {
 
     #[test]
     fn test_config() {
-        use code_grapher_core::HardwareProfile;
         use crate::profiles::HardwareProfileExt;
+        use code_grapher_core::HardwareProfile;
 
         let pro_config = HardwareProfile::Pro.embedder_config();
         assert_eq!(pro_config.dimensions, 1024);

@@ -1,7 +1,6 @@
 /// Hardware profile-based model selection and configuration
 ///
 /// Provides optimal model settings for different hardware tiers.
-
 use code_grapher_core::HardwareProfile;
 use serde::{Deserialize, Serialize};
 

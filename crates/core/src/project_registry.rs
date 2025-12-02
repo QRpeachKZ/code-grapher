@@ -1,10 +1,10 @@
+use crate::CodeGrapherError::*;
+use crate::Result;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 use std::fs;
-use chrono::{DateTime, Utc};
-use crate::Result;
-use crate::CodeGrapherError::*;
+use std::path::{Path, PathBuf};
 
 /// Metadata about a project
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -118,7 +118,8 @@ impl ProjectRegistry {
             return Vec::new();
         }
 
-        let mut results: Vec<(&ProjectInfo, usize)> = self.projects
+        let mut results: Vec<(&ProjectInfo, usize)> = self
+            .projects
             .values()
             .filter_map(|project| {
                 let mut score = 0;
@@ -439,9 +440,8 @@ mod tests {
     #[test]
     fn test_load_nonexistent_file() {
         // Loading from nonexistent file should return empty registry
-        let result = ProjectRegistry::load_from_file(
-            &PathBuf::from("/nonexistent/path/registry.json"),
-        );
+        let result =
+            ProjectRegistry::load_from_file(&PathBuf::from("/nonexistent/path/registry.json"));
         assert!(result.is_err());
     }
 

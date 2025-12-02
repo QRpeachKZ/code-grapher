@@ -4,7 +4,7 @@
 //! token budgets to optimize LLM context usage.
 
 use code_grapher_core::{CodeNode, MethodKind, NodeKind, RetrievalResult};
-use code_grapher_retriever::{RetrievalFeedback, RerankStrategy};
+use code_grapher_retriever::{RerankStrategy, RetrievalFeedback};
 use glob::Pattern;
 
 use crate::detail_level::DetailLevel;
@@ -107,10 +107,7 @@ pub struct SearchFormatter;
 
 impl SearchFormatter {
     /// Format search results with token budget enforcement.
-    pub fn format_results(
-        results: &[RetrievalResult],
-        params: &SearchParams,
-    ) -> SearchResponse {
+    pub fn format_results(results: &[RetrievalResult], params: &SearchParams) -> SearchResponse {
         Self::format_results_with_feedback(results, params, None)
     }
 
@@ -178,11 +175,7 @@ impl SearchFormatter {
     fn format_result(result: &RetrievalResult, params: &SearchParams) -> SearchResultItem {
         let node = &result.node;
         let signature = Self::extract_signature(node);
-        let location = format!(
-            "{}:{}",
-            node.file_path.display(),
-            node.span.start_line
-        );
+        let location = format!("{}:{}", node.file_path.display(), node.span.start_line);
 
         // Base item (always included)
         let mut item = SearchResultItem {
@@ -211,10 +204,8 @@ impl SearchFormatter {
             }
             DetailLevel::Full => {
                 item.docstring = node.docstring.clone();
-                let (source, was_truncated) = Self::truncate_source(
-                    &node.source_code,
-                    params.max_source_lines,
-                );
+                let (source, was_truncated) =
+                    Self::truncate_source(&node.source_code, params.max_source_lines);
                 item.source_code = Some(source);
                 item.truncated = Some(was_truncated);
                 if was_truncated {
@@ -229,14 +220,20 @@ impl SearchFormatter {
     /// Extract signature from node.
     pub fn extract_signature(node: &CodeNode) -> String {
         match &node.kind {
-            NodeKind::Function { signature, is_async, .. } => {
+            NodeKind::Function {
+                signature,
+                is_async,
+                ..
+            } => {
                 if *is_async {
                     format!("async {signature}")
                 } else {
                     signature.clone()
                 }
             }
-            NodeKind::Method { signature, kind, .. } => {
+            NodeKind::Method {
+                signature, kind, ..
+            } => {
                 let prefix = match kind {
                     MethodKind::Class => "@classmethod ",
                     MethodKind::Static => "@staticmethod ",
@@ -591,9 +588,18 @@ mod tests {
         node.file_path = "src/api/handlers.py".into();
 
         assert!(SearchFormatter::matches_file_pattern(&node, None));
-        assert!(SearchFormatter::matches_file_pattern(&node, Some("src/api/*.py")));
-        assert!(SearchFormatter::matches_file_pattern(&node, Some("**/handlers.py")));
-        assert!(!SearchFormatter::matches_file_pattern(&node, Some("tests/*.py")));
+        assert!(SearchFormatter::matches_file_pattern(
+            &node,
+            Some("src/api/*.py")
+        ));
+        assert!(SearchFormatter::matches_file_pattern(
+            &node,
+            Some("**/handlers.py")
+        ));
+        assert!(!SearchFormatter::matches_file_pattern(
+            &node,
+            Some("tests/*.py")
+        ));
     }
 
     #[test]
@@ -652,9 +658,9 @@ mod tests {
     #[test]
     fn test_search_params_sanitize() {
         let mut params = SearchParams {
-            k: 100, // Over max
+            k: 100,                 // Over max
             max_source_lines: 1000, // Over max
-            max_tokens: 100, // Under min
+            max_tokens: 100,        // Under min
             ..Default::default()
         };
 

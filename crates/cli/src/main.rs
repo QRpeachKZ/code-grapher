@@ -3,7 +3,7 @@ mod parser_factory;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use commands::{IndexCommand, QueryCommand, ServeCommand, ProjectsCommand};
+use commands::{IndexCommand, ProjectsCommand, QueryCommand, ServeCommand};
 use tracing_subscriber::{fmt, EnvFilter};
 
 #[derive(Parser)]
@@ -46,8 +46,8 @@ async fn main() -> Result<()> {
         Commands::Serve(_) => {
             // For serve command, disable logging to avoid mixing with MCP JSON output
             // Redirect to stderr without colors
-            let filter = EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("warn"));
+            let filter =
+                EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn"));
 
             fmt()
                 .with_env_filter(filter)
@@ -58,24 +58,22 @@ async fn main() -> Result<()> {
         }
         Commands::Index(ref cmd) => {
             // For index command, respect --debug flag
-            let default_level = if cmd.debug || cmd.verbose { "debug" } else { "warn" };
-            let filter = EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new(default_level));
+            let default_level = if cmd.debug || cmd.verbose {
+                "debug"
+            } else {
+                "warn"
+            };
+            let filter =
+                EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_level));
 
-            fmt()
-                .with_env_filter(filter)
-                .with_target(false)
-                .init();
+            fmt().with_env_filter(filter).with_target(false).init();
         }
         _ => {
             // For other commands, use normal logging with colors
-            let filter = EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("warn"));
+            let filter =
+                EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn"));
 
-            fmt()
-                .with_env_filter(filter)
-                .with_target(false)
-                .init();
+            fmt().with_env_filter(filter).with_target(false).init();
         }
     }
 

@@ -9,8 +9,8 @@ use tree_sitter::{Node, Parser as TSParser, Query, QueryCursor, StreamingIterato
 use uuid::Uuid;
 
 mod chunking;
-use chunking::RustChunker;
 use crate::chunker::Chunker;
+use chunking::RustChunker;
 
 pub struct RustParser {
     parser: Mutex<TSParser>,
@@ -21,11 +21,9 @@ impl RustParser {
         let mut parser = TSParser::new();
         parser
             .set_language(&tree_sitter_rust::LANGUAGE.into())
-            .map_err(|e| {
-                code_grapher_core::CodeGrapherError::ParseError {
-                    path: "".to_string(),
-                    reason: format!("Failed to set language: {}", e),
-                }
+            .map_err(|e| code_grapher_core::CodeGrapherError::ParseError {
+                path: "".to_string(),
+                reason: format!("Failed to set language: {}", e),
             })?;
 
         Ok(Self {
@@ -76,7 +74,11 @@ impl RustParser {
                         sibling = s.prev_sibling();
                         continue;
                     } else if text.starts_with("//!") {
-                        let doc = text.trim_start_matches('/').trim_start_matches('!').trim().to_string();
+                        let doc = text
+                            .trim_start_matches('/')
+                            .trim_start_matches('!')
+                            .trim()
+                            .to_string();
                         doc_lines.push(doc);
                         sibling = s.prev_sibling();
                         continue;
@@ -86,8 +88,8 @@ impl RustParser {
                 if let Ok(text) = s.utf8_text(source.as_bytes()) {
                     if text.starts_with("/**") || text.starts_with("/*!") {
                         let doc = text
-                            .trim_start_matches(|c| c == '/' || c == '*' || c == '!')
-                            .trim_end_matches(|c| c == '*' || c == '/')
+                            .trim_start_matches(['/', '*', '!'])
+                            .trim_end_matches(['*', '/'])
                             .trim()
                             .to_string();
                         doc_lines.push(doc);
@@ -142,7 +144,10 @@ impl RustParser {
         }
 
         if signature.is_empty() {
-            signature = format!("fn {}", node.utf8_text(source.as_bytes()).unwrap_or("unknown"));
+            signature = format!(
+                "fn {}",
+                node.utf8_text(source.as_bytes()).unwrap_or("unknown")
+            );
         }
 
         signature
@@ -311,7 +316,10 @@ impl RustParser {
                 let child = cursor.node();
                 if child.kind() == "parameters" {
                     if let Ok(params) = child.utf8_text(source.as_bytes()) {
-                        if params.contains("&self") || params.contains("&mut self") || params.contains("self") {
+                        if params.contains("&self")
+                            || params.contains("&mut self")
+                            || params.contains("self")
+                        {
                             return MethodKind::Instance;
                         }
                     }
@@ -361,13 +369,12 @@ impl RustParser {
                                 method_context.push(impl_type_name.to_string());
                                 method_context.push(fn_name.clone());
 
-                                let qualified_name = self.build_qualified_name(file_path, &method_context);
+                                let qualified_name =
+                                    self.build_qualified_name(file_path, &method_context);
                                 let id = Uuid::new_v4();
 
-                                let source_code = item
-                                    .utf8_text(source.as_bytes())
-                                    .unwrap_or("")
-                                    .to_string();
+                                let source_code =
+                                    item.utf8_text(source.as_bytes()).unwrap_or("").to_string();
 
                                 let chunks = chunker.chunk_node(item, source, id, 2000)?;
 
@@ -434,7 +441,9 @@ impl RustParser {
                         loop {
                             let item = body_cursor.node();
                             // Match both function_item and function_signature_item
-                            if item.kind() == "function_item" || item.kind() == "function_signature_item" {
+                            if item.kind() == "function_item"
+                                || item.kind() == "function_signature_item"
+                            {
                                 let fn_name = self.extract_function_name(item, source);
                                 let signature = self.extract_function_signature(item, source);
                                 let docstring = self.extract_docstring(item, source);
@@ -444,13 +453,12 @@ impl RustParser {
                                 method_context.push(trait_name.to_string());
                                 method_context.push(fn_name.clone());
 
-                                let qualified_name = self.build_qualified_name(file_path, &method_context);
+                                let qualified_name =
+                                    self.build_qualified_name(file_path, &method_context);
                                 let id = Uuid::new_v4();
 
-                                let source_code = item
-                                    .utf8_text(source.as_bytes())
-                                    .unwrap_or("")
-                                    .to_string();
+                                let source_code =
+                                    item.utf8_text(source.as_bytes()).unwrap_or("").to_string();
 
                                 let chunks = chunker.chunk_node(item, source, id, 2000)?;
 
@@ -494,12 +502,12 @@ impl RustParser {
     }
 
     /// Extract call edges from function/method bodies.
-    fn extract_call_edges<'a>(
+    fn extract_call_edges(
         &self,
         nodes: &[CodeNode],
         _file_contents: &[(PathBuf, String)],
         name_to_id: &HashMap<String, NodeId>,
-        simple_name_to_nodes: &HashMap<&str, Vec<&'a CodeNode>>,
+        simple_name_to_nodes: &HashMap<&str, Vec<&CodeNode>>,
     ) -> Result<Vec<CodeEdge>> {
         let mut edges = Vec::new();
 
@@ -527,7 +535,10 @@ impl RustParser {
 
         // Process each function and method node
         for node in nodes {
-            if !matches!(node.kind, NodeKind::Function { .. } | NodeKind::Method { .. }) {
+            if !matches!(
+                node.kind,
+                NodeKind::Function { .. } | NodeKind::Method { .. }
+            ) {
                 continue;
             }
 
@@ -582,15 +593,19 @@ impl RustParser {
     }
 
     /// Resolve a function call to its target node ID.
-    fn resolve_call_target<'a>(
+    fn resolve_call_target(
         &self,
         called_name: &str,
         caller: &CodeNode,
         name_to_id: &HashMap<String, NodeId>,
-        simple_name_to_nodes: &HashMap<&str, Vec<&'a CodeNode>>,
+        simple_name_to_nodes: &HashMap<&str, Vec<&CodeNode>>,
     ) -> Option<NodeId> {
         // Try qualified name (same module path)
-        let module_prefix = caller.qualified_name.rsplit_once("::").map(|(m, _)| m).unwrap_or("");
+        let module_prefix = caller
+            .qualified_name
+            .rsplit_once("::")
+            .map(|(m, _)| m)
+            .unwrap_or("");
 
         if !module_prefix.is_empty() {
             let qualified = format!("{}::{}", module_prefix, called_name);
@@ -623,12 +638,12 @@ impl RustParser {
     }
 
     /// Extract use/import edges from file contents.
-    fn extract_use_edges<'a>(
+    fn extract_use_edges(
         &self,
         nodes: &[CodeNode],
         file_contents: &[(PathBuf, String)],
         name_to_id: &HashMap<String, NodeId>,
-        simple_name_to_nodes: &HashMap<&str, Vec<&'a CodeNode>>,
+        simple_name_to_nodes: &HashMap<&str, Vec<&CodeNode>>,
     ) -> Result<Vec<CodeEdge>> {
         let mut edges = Vec::new();
 
@@ -710,7 +725,9 @@ impl RustParser {
                     } else {
                         name_to_id
                             .iter()
-                            .find(|(qn, _)| qn.ends_with(&use_path_string) || qn.ends_with(&final_name_string))
+                            .find(|(qn, _)| {
+                                qn.ends_with(&use_path_string) || qn.ends_with(&final_name_string)
+                            })
                             .map(|(_, id)| *id)
                     };
 
@@ -851,19 +868,20 @@ fn is_rust_builtin(name: &str) -> bool {
 
 impl Parser for RustParser {
     fn parse_file(&self, file_path: &Path, source: &str) -> Result<Vec<CodeNode>> {
-        let mut parser_guard = self.parser.lock().map_err(|e| {
+        let mut parser_guard =
+            self.parser
+                .lock()
+                .map_err(|e| code_grapher_core::CodeGrapherError::ParseError {
+                    path: file_path.to_string_lossy().to_string(),
+                    reason: format!("Lock error: {}", e),
+                })?;
+
+        let tree = parser_guard.parse(source, None).ok_or(
             code_grapher_core::CodeGrapherError::ParseError {
                 path: file_path.to_string_lossy().to_string(),
-                reason: format!("Lock error: {}", e),
-            }
-        })?;
-
-        let tree = parser_guard
-            .parse(source, None)
-            .ok_or(code_grapher_core::CodeGrapherError::ParseError {
-                path: file_path.to_string_lossy().to_string(),
                 reason: "Failed to parse Rust source".to_string(),
-            })?;
+            },
+        )?;
 
         drop(parser_guard); // Release lock early
 
@@ -892,10 +910,8 @@ impl Parser for RustParser {
                         let qualified_name = self.build_qualified_name(file_path, &fn_context);
 
                         let id = Uuid::new_v4();
-                        let source_code = node
-                            .utf8_text(source.as_bytes())
-                            .unwrap_or("")
-                            .to_string();
+                        let source_code =
+                            node.utf8_text(source.as_bytes()).unwrap_or("").to_string();
 
                         let chunks = chunker.chunk_node(node, source, id, 2000)?;
 
@@ -934,10 +950,7 @@ impl Parser for RustParser {
                     let qualified_name = self.build_qualified_name(file_path, &struct_context);
 
                     let id = Uuid::new_v4();
-                    let source_code = node
-                        .utf8_text(source.as_bytes())
-                        .unwrap_or("")
-                        .to_string();
+                    let source_code = node.utf8_text(source.as_bytes()).unwrap_or("").to_string();
 
                     let chunks = chunker.chunk_node(node, source, id, 2000)?;
 
@@ -973,10 +986,7 @@ impl Parser for RustParser {
                     let qualified_name = self.build_qualified_name(file_path, &enum_context);
 
                     let id = Uuid::new_v4();
-                    let source_code = node
-                        .utf8_text(source.as_bytes())
-                        .unwrap_or("")
-                        .to_string();
+                    let source_code = node.utf8_text(source.as_bytes()).unwrap_or("").to_string();
 
                     let chunks = chunker.chunk_node(node, source, id, 2000)?;
 
@@ -1012,10 +1022,7 @@ impl Parser for RustParser {
                     let qualified_name = self.build_qualified_name(file_path, &trait_context);
 
                     let id = Uuid::new_v4();
-                    let source_code = node
-                        .utf8_text(source.as_bytes())
-                        .unwrap_or("")
-                        .to_string();
+                    let source_code = node.utf8_text(source.as_bytes()).unwrap_or("").to_string();
 
                     let chunks = chunker.chunk_node(node, source, id, 2000)?;
 
@@ -1062,12 +1069,7 @@ impl Parser for RustParser {
                     // Don't create a separate node for impl blocks -
                     // just extract methods and link them to the struct/type
                     let impl_methods = self.extract_impl_methods(
-                        node,
-                        source,
-                        file_path,
-                        &file_hash,
-                        &impl_type,
-                        &context,
+                        node, source, file_path, &file_hash, &impl_type, &context,
                     )?;
                     nodes.extend(impl_methods);
 
@@ -1083,10 +1085,7 @@ impl Parser for RustParser {
                     let qualified_name = self.build_qualified_name(file_path, &mod_context);
 
                     let id = Uuid::new_v4();
-                    let source_code = node
-                        .utf8_text(source.as_bytes())
-                        .unwrap_or("")
-                        .to_string();
+                    let source_code = node.utf8_text(source.as_bytes()).unwrap_or("").to_string();
 
                     let chunks = chunker.chunk_node(node, source, id, 2000)?;
 
@@ -1169,17 +1168,22 @@ impl Parser for RustParser {
         edges.extend(contains_edges);
 
         // Extract call edges from function bodies
-        let call_edges = self.extract_call_edges(nodes, file_contents, &name_to_id, &simple_name_to_nodes)?;
+        let call_edges =
+            self.extract_call_edges(nodes, file_contents, &name_to_id, &simple_name_to_nodes)?;
         edges.extend(call_edges);
 
         // Extract use/import edges
-        let use_edges = self.extract_use_edges(nodes, file_contents, &name_to_id, &simple_name_to_nodes)?;
+        let use_edges =
+            self.extract_use_edges(nodes, file_contents, &name_to_id, &simple_name_to_nodes)?;
         edges.extend(use_edges);
 
         // Deduplicate edges
         edges.sort_by(|a, b| {
-            (&a.from_id, &a.to_id, format!("{:?}", a.kind))
-                .cmp(&(&b.from_id, &b.to_id, format!("{:?}", b.kind)))
+            (&a.from_id, &a.to_id, format!("{:?}", a.kind)).cmp(&(
+                &b.from_id,
+                &b.to_id,
+                format!("{:?}", b.kind),
+            ))
         });
         edges.dedup_by(|a, b| a.from_id == b.from_id && a.to_id == b.to_id && a.kind == b.kind);
 
@@ -1205,7 +1209,9 @@ fn hello() {
 }
 "#;
 
-        let nodes = parser.parse_file(&PathBuf::from("test.rs"), source).unwrap();
+        let nodes = parser
+            .parse_file(&PathBuf::from("test.rs"), source)
+            .unwrap();
 
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].name, "hello");
@@ -1223,7 +1229,9 @@ struct Point {
 }
 "#;
 
-        let nodes = parser.parse_file(&PathBuf::from("test.rs"), source).unwrap();
+        let nodes = parser
+            .parse_file(&PathBuf::from("test.rs"), source)
+            .unwrap();
 
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].name, "Point");
@@ -1248,7 +1256,9 @@ impl Calculator {
 }
 "#;
 
-        let nodes = parser.parse_file(&PathBuf::from("test.rs"), source).unwrap();
+        let nodes = parser
+            .parse_file(&PathBuf::from("test.rs"), source)
+            .unwrap();
 
         // struct + 2 methods = 3 (impl block doesn't create separate node)
         assert_eq!(nodes.len(), 3, "Expected struct + 2 methods");
@@ -1258,11 +1268,23 @@ impl Calculator {
 
         let new_node = nodes.iter().find(|n| n.name == "new").unwrap();
         assert_eq!(new_node.qualified_name, "test::Calculator::new");
-        assert!(matches!(new_node.kind, NodeKind::Method { kind: MethodKind::Static, .. }));
+        assert!(matches!(
+            new_node.kind,
+            NodeKind::Method {
+                kind: MethodKind::Static,
+                ..
+            }
+        ));
 
         let add_node = nodes.iter().find(|n| n.name == "add").unwrap();
         assert_eq!(add_node.qualified_name, "test::Calculator::add");
-        assert!(matches!(add_node.kind, NodeKind::Method { kind: MethodKind::Instance, .. }));
+        assert!(matches!(
+            add_node.kind,
+            NodeKind::Method {
+                kind: MethodKind::Instance,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -1275,7 +1297,9 @@ trait Animal {
 }
 "#;
 
-        let nodes = parser.parse_file(&PathBuf::from("test.rs"), source).unwrap();
+        let nodes = parser
+            .parse_file(&PathBuf::from("test.rs"), source)
+            .unwrap();
 
         // trait + 2 methods = 3
         assert_eq!(nodes.len(), 3);
@@ -1307,15 +1331,9 @@ fn main() {
             .extract_edges(&nodes, &[(path, source.to_string())])
             .unwrap();
 
-        let call_edges: Vec<_> = edges
-            .iter()
-            .filter(|e| e.kind == EdgeKind::Calls)
-            .collect();
+        let call_edges: Vec<_> = edges.iter().filter(|e| e.kind == EdgeKind::Calls).collect();
 
-        assert!(
-            !call_edges.is_empty(),
-            "Should find at least one call edge"
-        );
+        assert!(!call_edges.is_empty(), "Should find at least one call edge");
 
         let main_node = nodes.iter().find(|n| n.name == "main").unwrap();
         let helper_node = nodes.iter().find(|n| n.name == "helper").unwrap();
@@ -1349,10 +1367,7 @@ impl Foo {
             .filter(|e| e.kind == EdgeKind::Contains)
             .collect();
 
-        assert!(
-            !contains_edges.is_empty(),
-            "Should find contains edges"
-        );
+        assert!(!contains_edges.is_empty(), "Should find contains edges");
 
         // Methods are contained by the struct (via qualified name hierarchy)
         let foo_node = nodes.iter().find(|n| n.name == "Foo").unwrap();
@@ -1415,10 +1430,7 @@ impl Service {
             .extract_edges(&nodes, &[(path, source.to_string())])
             .unwrap();
 
-        let call_edges: Vec<_> = edges
-            .iter()
-            .filter(|e| e.kind == EdgeKind::Calls)
-            .collect();
+        let call_edges: Vec<_> = edges.iter().filter(|e| e.kind == EdgeKind::Calls).collect();
 
         let caller_node = nodes.iter().find(|n| n.name == "caller").unwrap();
         let helper_node = nodes.iter().find(|n| n.name == "helper").unwrap();
@@ -1453,10 +1465,7 @@ fn caller() {
             .extract_edges(&nodes, &[(path, source.to_string())])
             .unwrap();
 
-        let call_edges: Vec<_> = edges
-            .iter()
-            .filter(|e| e.kind == EdgeKind::Calls)
-            .collect();
+        let call_edges: Vec<_> = edges.iter().filter(|e| e.kind == EdgeKind::Calls).collect();
 
         assert!(
             call_edges.len() >= 2,

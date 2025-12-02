@@ -11,12 +11,7 @@ impl ResultRanker {
             let mut boost = 1.0f32;
 
             // Boost exact name matches
-            if result
-                .node
-                .name
-                .to_lowercase()
-                .contains(&query_lower)
-            {
+            if result.node.name.to_lowercase().contains(&query_lower) {
                 boost *= 1.5;
             }
 
@@ -39,10 +34,10 @@ impl ResultRanker {
                     boost *= 0.9;
                 }
                 NodeKind::Documentation { .. } => {
-                    boost *= 1.0;  // Documentation at baseline
+                    boost *= 1.0; // Documentation at baseline
                 }
                 NodeKind::Project(_) => {
-                    boost *= 0.8;  // Project nodes slightly lower than modules
+                    boost *= 0.8; // Project nodes slightly lower than modules
                 }
             }
 

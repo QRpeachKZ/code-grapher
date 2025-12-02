@@ -2,7 +2,6 @@
 ///
 /// Detects system RAM and CPU architecture to select appropriate
 /// embedding models and configurations.
-
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -118,7 +117,7 @@ impl HardwareProfile {
     }
 
     /// Parse profile from string
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s.to_lowercase().as_str() {
             "pro" => Some(HardwareProfile::Pro),
             "air" => Some(HardwareProfile::Air),
@@ -157,19 +156,22 @@ mod tests {
     fn test_profile_detection() {
         // Should return a valid profile
         let profile = HardwareProfile::detect();
-        assert!(matches!(profile, HardwareProfile::Pro | HardwareProfile::Air));
+        assert!(matches!(
+            profile,
+            HardwareProfile::Pro | HardwareProfile::Air
+        ));
     }
 
     #[test]
     fn test_profile_parsing() {
-        assert_eq!(HardwareProfile::from_str("pro"), Some(HardwareProfile::Pro));
-        assert_eq!(HardwareProfile::from_str("air"), Some(HardwareProfile::Air));
-        assert_eq!(HardwareProfile::from_str("Pro"), Some(HardwareProfile::Pro));
-        assert_eq!(HardwareProfile::from_str("AIR"), Some(HardwareProfile::Air));
-        assert_eq!(HardwareProfile::from_str("invalid"), None);
+        assert_eq!(HardwareProfile::parse("pro"), Some(HardwareProfile::Pro));
+        assert_eq!(HardwareProfile::parse("air"), Some(HardwareProfile::Air));
+        assert_eq!(HardwareProfile::parse("Pro"), Some(HardwareProfile::Pro));
+        assert_eq!(HardwareProfile::parse("AIR"), Some(HardwareProfile::Air));
+        assert_eq!(HardwareProfile::parse("invalid"), None);
 
         // Auto should trigger detection
-        assert!(HardwareProfile::from_str("auto").is_some());
+        assert!(HardwareProfile::parse("auto").is_some());
     }
 
     #[test]

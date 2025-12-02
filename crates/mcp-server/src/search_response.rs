@@ -92,9 +92,7 @@ impl SearchResponse {
 
         // No results hint
         if self.results.is_empty() {
-            return Some(
-                "No results found. Try broader search terms or check spelling.".into(),
-            );
+            return Some("No results found. Try broader search terms or check spelling.".into());
         }
 
         // Low scores hint
@@ -116,10 +114,7 @@ impl SearchResponse {
         }
 
         // Large k without reranking
-        if !feedback.reranked
-            && self.requested_k > 10
-            && feedback.score_std_dev > 0.15
-        {
+        if !feedback.reranked && self.requested_k > 10 && feedback.score_std_dev > 0.15 {
             return Some(
                 "Large result set with varied relevance. Consider using rerank=\"always\" for better precision.".into(),
             );
@@ -196,10 +191,7 @@ impl SearchResponse {
                 output.push_str("   ```\n");
                 if result.truncated == Some(true) {
                     if let Some(total) = result.total_lines {
-                        output.push_str(&format!(
-                            "   (truncated, {} total lines)\n",
-                            total
-                        ));
+                        output.push_str(&format!("   (truncated, {} total lines)\n", total));
                     }
                 }
             }

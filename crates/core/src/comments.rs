@@ -97,11 +97,16 @@ impl CommentCollection {
     pub fn to_search_text(&self) -> String {
         self.comments
             .iter()
-            .filter(|c| matches!(
-                c.comment_type,
-                CommentType::Todo | CommentType::Fixme | CommentType::Note |
-                CommentType::Warning | CommentType::Safety
-            ))
+            .filter(|c| {
+                matches!(
+                    c.comment_type,
+                    CommentType::Todo
+                        | CommentType::Fixme
+                        | CommentType::Note
+                        | CommentType::Warning
+                        | CommentType::Safety
+                )
+            })
             .map(|c| c.text.as_str())
             .collect::<Vec<_>>()
             .join(" ")
@@ -197,11 +202,26 @@ mod tests {
     fn test_doc_type_detection() {
         assert_eq!(DocType::from_path(Path::new("README.md")), DocType::Readme);
         assert_eq!(DocType::from_path(Path::new("readme.MD")), DocType::Readme);
-        assert_eq!(DocType::from_path(Path::new("CONTRIBUTING.md")), DocType::Contributing);
-        assert_eq!(DocType::from_path(Path::new("CHANGELOG.md")), DocType::Changelog);
-        assert_eq!(DocType::from_path(Path::new("docs/architecture.md")), DocType::Architecture);
-        assert_eq!(DocType::from_path(Path::new("docs/api/users.md")), DocType::ApiDocs);
-        assert_eq!(DocType::from_path(Path::new("docs/tutorials/quickstart.md")), DocType::Tutorial);
+        assert_eq!(
+            DocType::from_path(Path::new("CONTRIBUTING.md")),
+            DocType::Contributing
+        );
+        assert_eq!(
+            DocType::from_path(Path::new("CHANGELOG.md")),
+            DocType::Changelog
+        );
+        assert_eq!(
+            DocType::from_path(Path::new("docs/architecture.md")),
+            DocType::Architecture
+        );
+        assert_eq!(
+            DocType::from_path(Path::new("docs/api/users.md")),
+            DocType::ApiDocs
+        );
+        assert_eq!(
+            DocType::from_path(Path::new("docs/tutorials/quickstart.md")),
+            DocType::Tutorial
+        );
     }
 
     #[test]
