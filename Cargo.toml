@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.75"
 license = "MIT"
@@ -67,6 +67,7 @@ lancedb = { version = "0.22.3", default-features = false }
 lance = { version = "0.39.0", default-features = false }
 arrow = "56.0"
 petgraph = { version = "0.6", features = ["serde-1"] }
+qdrant-client = "1.13"
 
 # HTTP (for MCP HTTP transport)
 axum = "0.7"

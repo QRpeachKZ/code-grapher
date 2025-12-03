@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::str::FromStr;
 
 /// Embedding configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -197,6 +199,80 @@ fn default_false() -> bool {
     false
 }
 
+/// Vector database backend
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum VectorBackend {
+    /// LanceDB - local embedded vector database
+    Lance,
+    /// Qdrant - high-performance vector search engine (default)
+    #[default]
+    Qdrant,
+}
+
+impl fmt::Display for VectorBackend {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            VectorBackend::Lance => write!(f, "lance"),
+            VectorBackend::Qdrant => write!(f, "qdrant"),
+        }
+    }
+}
+
+impl FromStr for VectorBackend {
+    type Err = String;
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s.to_lowercase().as_str() {
+            "lance" | "lancedb" => Ok(VectorBackend::Lance),
+            "qdrant" => Ok(VectorBackend::Qdrant),
+            _ => Err(format!(
+                "Unknown vector backend '{}'. Valid options: lance, qdrant",
+                s
+            )),
+        }
+    }
+}
+
+/// Storage configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StorageConfig {
+    /// Vector database backend (lance or qdrant)
+    #[serde(default)]
+    pub backend: VectorBackend,
+
+    /// Qdrant server URL (only used when backend = qdrant)
+    #[serde(default = "default_qdrant_url")]
+    pub qdrant_url: String,
+
+    /// Qdrant collection name
+    #[serde(default = "default_qdrant_collection")]
+    pub qdrant_collection: String,
+
+    /// Qdrant API key (optional, for cloud deployments)
+    #[serde(default)]
+    pub qdrant_api_key: Option<String>,
+}
+
+impl Default for StorageConfig {
+    fn default() -> Self {
+        Self {
+            backend: VectorBackend::default(),
+            qdrant_url: default_qdrant_url(),
+            qdrant_collection: default_qdrant_collection(),
+            qdrant_api_key: None,
+        }
+    }
+}
+
+fn default_qdrant_url() -> String {
+    "http://localhost:6334".to_string()
+}
+
+fn default_qdrant_collection() -> String {
+    "code_nodes".to_string()
+}
+
 /// Code-grapher configuration
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CodeGrapherConfig {
@@ -219,6 +295,10 @@ pub struct CodeGrapherConfig {
     /// Indexing configuration
     #[serde(default)]
     pub indexing: IndexingConfig,
+
+    /// Storage configuration
+    #[serde(default)]
+    pub storage: StorageConfig,
 }
 
 impl CodeGrapherConfig {
