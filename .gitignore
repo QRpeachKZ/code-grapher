@@ -37,3 +37,7 @@ data/
 .zed
 *.md
 !README.md
+
+# Claude agent system
+features.json
+claude-progress.txt

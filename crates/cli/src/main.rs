@@ -3,7 +3,7 @@ mod parser_factory;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use commands::{IndexCommand, ProjectsCommand, QueryCommand, ServeCommand};
+use commands::{BenchmarkCommand, IndexCommand, MigrateCommand, ProjectsCommand, QueryCommand, ServeCommand};
 use tracing_subscriber::{fmt, EnvFilter};
 
 #[derive(Parser)]
@@ -28,6 +28,12 @@ enum Commands {
 
     /// Manage indexed projects
     Projects(ProjectsCommand),
+
+    /// Benchmark vector database backends
+    Benchmark(BenchmarkCommand),
+
+    /// Migrate data between vector database backends
+    Migrate(MigrateCommand),
 
     /// Index and start server (convenience command)
     Start {
@@ -82,6 +88,8 @@ async fn main() -> Result<()> {
         Commands::Serve(cmd) => cmd.execute().await,
         Commands::Query(cmd) => cmd.execute().await,
         Commands::Projects(cmd) => cmd.execute().await,
+        Commands::Benchmark(cmd) => cmd.execute().await,
+        Commands::Migrate(cmd) => cmd.execute().await,
         Commands::Start { project } => {
             // First index (use bge-small for best CoreML performance on macOS)
             let index_cmd = IndexCommand {
@@ -89,6 +97,8 @@ async fn main() -> Result<()> {
                 force: false,
                 include_deps: false,
                 model: "bge-small".to_string(),
+                db: "lance".to_string(),
+                qdrant_url: "http://localhost:6334".to_string(),
                 debug: false,
                 verbose: false,
             };

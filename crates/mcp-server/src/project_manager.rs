@@ -147,11 +147,12 @@ impl ProjectManager {
         };
 
         // Load text store (Tantivy) for hybrid search if available
+        // Use read-only mode to allow concurrent indexing operations
         let tantivy_dir = project_info.storage_dir.join("tantivy_index");
         let text_store: Option<Arc<RwLock<dyn TextStore>>> = if tantivy_dir.exists() {
-            match TantivyTextStore::new(&tantivy_dir) {
+            match TantivyTextStore::open_read_only(&tantivy_dir) {
                 Ok(store) => {
-                    debug!("Loaded Tantivy text store for hybrid search");
+                    debug!("Loaded Tantivy text store in read-only mode for hybrid search");
                     Some(Arc::new(RwLock::new(store)))
                 }
                 Err(e) => {

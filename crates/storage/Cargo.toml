@@ -18,6 +18,7 @@ lancedb = { workspace = true }
 arrow = { workspace = true }
 petgraph = { workspace = true }
 tantivy = { workspace = true }
+qdrant-client = { workspace = true }
 
 # Serialization
 serde = { workspace = true }

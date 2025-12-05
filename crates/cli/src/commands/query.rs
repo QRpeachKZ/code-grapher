@@ -1,11 +1,12 @@
 use anyhow::Result;
 use clap::{Args, ValueEnum};
-use code_grapher_core::Embedder;
+use code_grapher_core::{Embedder, VectorBackend, VectorStore};
 use code_grapher_embedder::{create_embedder, EmbeddingModel};
 use code_grapher_retriever::{HybridSearch, MockReranker, SemanticSearch};
-use code_grapher_storage::{LanceDbVectorStore, TantivyTextStore};
+use code_grapher_storage::{LanceDbVectorStore, QdrantVectorStore, TantivyTextStore};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
+use std::str::FromStr;
 use std::sync::Arc;
 use tracing::info;
 
@@ -76,6 +77,14 @@ pub struct QueryCommand {
     /// Filter by file pattern (glob)
     #[arg(long)]
     pub file: Option<String>,
+
+    /// Vector database backend (lance, qdrant)
+    #[arg(long, default_value = "lance")]
+    pub db: String,
+
+    /// Qdrant server URL (only used with --db qdrant)
+    #[arg(long, default_value = "http://localhost:6334")]
+    pub qdrant_url: String,
 }
 
 impl QueryCommand {
@@ -96,14 +105,36 @@ impl QueryCommand {
         let embedding_model = EmbeddingModel::from_str(&self.model)?;
         let embedder = self.create_embedder(embedding_model).await?;
 
-        let vector_store =
-            LanceDbVectorStore::new(&storage_dir.join("vectors.lance"), "code_nodes").await?;
+        // Parse vector backend
+        let vector_backend =
+            VectorBackend::from_str(&self.db).map_err(|e| anyhow::anyhow!("{}", e))?;
+
+        // Create vector store based on backend
+        let vector_store: Arc<dyn VectorStore> = match vector_backend {
+            VectorBackend::Lance => {
+                let store =
+                    LanceDbVectorStore::new(&storage_dir.join("vectors.lance"), "code_nodes")
+                        .await?;
+                Arc::new(store)
+            }
+            VectorBackend::Qdrant => {
+                let store = QdrantVectorStore::new(
+                    &self.qdrant_url,
+                    Some("code_nodes"),
+                    embedding_model.dimension(),
+                )
+                .await
+                .map_err(|e| anyhow::anyhow!("Failed to connect to Qdrant: {}", e))?;
+                Arc::new(store)
+            }
+        };
 
         // Perform search (hybrid or semantic only)
         let results = if self.hybrid {
             info!("Using hybrid search (BM25 + vector)");
             let text_store = TantivyTextStore::new(&storage_dir.join("tantivy_index"))?;
-            let mut hybrid = HybridSearch::new(embedder.as_ref(), &vector_store, &text_store);
+            let mut hybrid =
+                HybridSearch::new(embedder.as_ref(), vector_store.as_ref(), &text_store);
 
             // Add reranker if requested
             if self.rerank {
@@ -115,7 +146,7 @@ impl QueryCommand {
             hybrid.search(&self.query, limit * 2).await?
         } else {
             info!("Using semantic search only");
-            let search = SemanticSearch::new(embedder.as_ref(), &vector_store);
+            let search = SemanticSearch::new(embedder.as_ref(), vector_store.as_ref());
             search.search(&self.query, limit * 2).await?
         };
 

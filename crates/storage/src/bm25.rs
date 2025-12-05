@@ -12,11 +12,16 @@ use tantivy::{Index, IndexReader, IndexWriter, TantivyDocument};
 ///
 /// Provides lexical search to complement semantic vector search.
 /// Indexes code nodes with custom tokenization for code identifiers.
+///
+/// Supports two modes:
+/// - **ReadWrite**: Creates IndexWriter (exclusive lock) for indexing operations
+/// - **ReadOnly**: Only IndexReader, no lock - allows parallel serve instances
 pub struct TantivyTextStore {
     index: Index,
     reader: IndexReader,
-    writer: Arc<RwLock<IndexWriter>>,
+    writer: Option<Arc<RwLock<IndexWriter>>>,
     fields: TantivyFields,
+    read_only: bool,
 }
 
 #[derive(Clone)]
@@ -37,8 +42,24 @@ struct TantivyFields {
 }
 
 impl TantivyTextStore {
-    /// Create a new Tantivy text store
+    /// Create a new Tantivy text store with write access (for indexing)
+    ///
+    /// This acquires an exclusive lock on the index directory.
+    /// Use `open_read_only()` for search-only access without locking.
     pub fn new(index_path: &Path) -> Result<Self> {
+        Self::open_internal(index_path, false)
+    }
+
+    /// Open Tantivy text store in read-only mode (for serve/search)
+    ///
+    /// Does NOT acquire IndexWriter lock, allowing multiple readers
+    /// and concurrent index command execution.
+    pub fn open_read_only(index_path: &Path) -> Result<Self> {
+        Self::open_internal(index_path, true)
+    }
+
+    /// Internal constructor with configurable read-only mode
+    fn open_internal(index_path: &Path, read_only: bool) -> Result<Self> {
         // Build schema optimized for code search
         let mut schema_builder = Schema::builder();
 
@@ -85,7 +106,7 @@ impl TantivyTextStore {
 
         index.tokenizers().register("code", code_tokenizer);
 
-        // Create reader and writer
+        // Create reader
         let reader = index
             .reader_builder()
             .reload_policy(tantivy::ReloadPolicy::OnCommitWithDelay)
@@ -97,19 +118,32 @@ impl TantivyTextStore {
                 ))
             })?;
 
-        let writer = index.writer(50_000_000).map_err(|e| {
-            code_grapher_core::CodeGrapherError::StorageError(format!(
-                "Failed to create writer: {}",
-                e
-            ))
-        })?;
+        // Only create writer if not read-only mode
+        let writer = if read_only {
+            None
+        } else {
+            Some(Arc::new(RwLock::new(index.writer(50_000_000).map_err(
+                |e| {
+                    code_grapher_core::CodeGrapherError::StorageError(format!(
+                        "Failed to create writer: {}",
+                        e
+                    ))
+                },
+            )?)))
+        };
 
         Ok(Self {
             index,
             reader,
-            writer: Arc::new(RwLock::new(writer)),
+            writer,
             fields,
+            read_only,
         })
+    }
+
+    /// Check if this store is in read-only mode
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     /// Convert CodeNode to Tantivy document
@@ -207,7 +241,17 @@ impl TantivyTextStore {
 #[async_trait]
 impl TextStore for TantivyTextStore {
     async fn index(&self, nodes: &[CodeNode]) -> Result<()> {
-        let writer = self.writer.write().unwrap();
+        let writer_lock = self.writer.as_ref().ok_or_else(|| {
+            code_grapher_core::CodeGrapherError::StorageError(
+                "Cannot index in read-only mode".to_string(),
+            )
+        })?;
+        let writer = writer_lock.write().map_err(|e| {
+            code_grapher_core::CodeGrapherError::StorageError(format!(
+                "Failed to acquire write lock (poisoned): {}",
+                e
+            ))
+        })?;
 
         for node in nodes {
             let doc = self.node_to_document(node);
@@ -318,7 +362,17 @@ impl TextStore for TantivyTextStore {
     }
 
     async fn delete(&self, ids: &[NodeId]) -> Result<()> {
-        let writer = self.writer.write().unwrap();
+        let writer_lock = self.writer.as_ref().ok_or_else(|| {
+            code_grapher_core::CodeGrapherError::StorageError(
+                "Cannot delete in read-only mode".to_string(),
+            )
+        })?;
+        let writer = writer_lock.write().map_err(|e| {
+            code_grapher_core::CodeGrapherError::StorageError(format!(
+                "Failed to acquire write lock (poisoned): {}",
+                e
+            ))
+        })?;
 
         for id in ids {
             let term = tantivy::Term::from_field_text(self.fields.id, &id.to_string());
@@ -329,7 +383,28 @@ impl TextStore for TantivyTextStore {
     }
 
     async fn commit(&self) -> Result<()> {
-        let mut writer = self.writer.write().unwrap();
+        // In read-only mode, just reload the reader to see any external commits
+        if self.read_only {
+            self.reader.reload().map_err(|e| {
+                code_grapher_core::CodeGrapherError::StorageError(format!(
+                    "Reader reload failed: {}",
+                    e
+                ))
+            })?;
+            return Ok(());
+        }
+
+        let writer_lock = self.writer.as_ref().ok_or_else(|| {
+            code_grapher_core::CodeGrapherError::StorageError(
+                "Cannot commit in read-only mode".to_string(),
+            )
+        })?;
+        let mut writer = writer_lock.write().map_err(|e| {
+            code_grapher_core::CodeGrapherError::StorageError(format!(
+                "Failed to acquire write lock (poisoned): {}",
+                e
+            ))
+        })?;
         writer.commit().map_err(|e| {
             code_grapher_core::CodeGrapherError::StorageError(format!("Commit failed: {}", e))
         })?;
@@ -408,5 +483,67 @@ mod tests {
         let results = store.search("getUserById", 5).await.unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].node.name, "getUserById");
+    }
+
+    #[tokio::test]
+    async fn test_readonly_blocks_write_operations() {
+        let temp_dir = TempDir::new().unwrap();
+
+        // Create and populate index in write mode
+        {
+            let store = TantivyTextStore::new(temp_dir.path()).unwrap();
+            let node = create_test_node("test_func", "module.test_func");
+            store.index(&[node]).await.unwrap();
+            store.commit().await.unwrap();
+        }
+
+        // Open in read-only mode
+        let store = TantivyTextStore::open_read_only(temp_dir.path()).unwrap();
+        assert!(store.is_read_only());
+
+        // Write operations should fail
+        let node = create_test_node("new_func", "module.new_func");
+        assert!(store.index(&[node]).await.is_err());
+        assert!(store.delete(&[uuid::Uuid::new_v4()]).await.is_err());
+
+        // Search should work
+        let results = store.search("test_func", 5).await.unwrap();
+        assert_eq!(results.len(), 1);
+
+        // commit() should succeed (reloads reader)
+        assert!(store.commit().await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_concurrent_readonly_instances() {
+        let temp_dir = TempDir::new().unwrap();
+
+        // Populate index
+        {
+            let store = TantivyTextStore::new(temp_dir.path()).unwrap();
+            store
+                .index(&[create_test_node("shared_func", "module.shared_func")])
+                .await
+                .unwrap();
+            store.commit().await.unwrap();
+        }
+
+        // Open multiple read-only instances concurrently
+        let path = temp_dir.path().to_path_buf();
+        let handles: Vec<_> = (0..3)
+            .map(|_| {
+                let p = path.clone();
+                tokio::spawn(async move {
+                    let store = TantivyTextStore::open_read_only(&p).unwrap();
+                    store.search("shared_func", 10).await.unwrap()
+                })
+            })
+            .collect();
+
+        // All should succeed
+        for h in handles {
+            let results = h.await.unwrap();
+            assert!(!results.is_empty());
+        }
     }
 }

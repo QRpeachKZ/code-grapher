@@ -18,6 +18,7 @@ pub use chunking::*;
 pub use comments::*;
 pub use config::{
     CodeGrapherConfig, EmbeddingConfig, FeatureConfig, IndexingConfig, MemoryConfig, RuntimeConfig,
+    StorageConfig, VectorBackend,
 };
 pub use dependencies::*;
 pub use docstring::*;

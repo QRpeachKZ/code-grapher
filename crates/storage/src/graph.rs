@@ -87,9 +87,27 @@ impl GraphStore for PetGraphStore {
     }
 
     fn nodes_by_file(&self, path: &Path) -> Vec<NodeId> {
+        // Normalize input path: strip "./" prefix if present
+        let normalized_input = path
+            .to_str()
+            .map(|s| s.strip_prefix("./").unwrap_or(s))
+            .unwrap_or("");
+
         self.graph
             .node_weights()
-            .filter(|node| node.file_path == path)
+            .filter(|node| {
+                // Normalize stored path: strip "./" prefix if present
+                let stored_path = node
+                    .file_path
+                    .to_str()
+                    .map(|s| s.strip_prefix("./").unwrap_or(s))
+                    .unwrap_or("");
+
+                // Compare normalized paths or check if one ends with the other
+                stored_path == normalized_input
+                    || stored_path.ends_with(normalized_input)
+                    || normalized_input.ends_with(stored_path)
+            })
             .map(|node| node.id)
             .collect()
     }
@@ -391,5 +409,102 @@ mod tests {
 
         assert_eq!(restored.all_nodes().len(), 1);
         assert_eq!(restored.all_nodes()[0].name, "test");
+    }
+
+    fn create_test_node_with_path(name: &str, file_path: &str) -> CodeNode {
+        CodeNode {
+            id: Uuid::new_v4(),
+            kind: NodeKind::Function {
+                signature: format!("def {}()", name),
+                is_async: false,
+                decorators: vec![],
+            },
+            name: name.to_string(),
+            qualified_name: name.to_string(),
+            file_path: PathBuf::from(file_path),
+            span: code_grapher_core::Span {
+                start_byte: 0,
+                end_byte: 0,
+                start_line: 1,
+                end_line: 1,
+            },
+            source_code: String::new(),
+            docstring: None,
+            parsed_docstring: None,
+            file_hash: String::new(),
+            comments: None,
+            chunks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn test_nodes_by_file_exact_match() {
+        let mut store = PetGraphStore::new();
+        let node = create_test_node_with_path("func1", "src/lib.rs");
+        let node_id = node.id;
+        store.add_node(node).unwrap();
+
+        let path = Path::new("src/lib.rs");
+        let result = store.nodes_by_file(path);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0], node_id);
+    }
+
+    #[test]
+    fn test_nodes_by_file_with_dot_slash_prefix() {
+        let mut store = PetGraphStore::new();
+        // Node stored with "./" prefix
+        let node = create_test_node_with_path("func1", "./src/lib.rs");
+        let node_id = node.id;
+        store.add_node(node).unwrap();
+
+        // Search without "./" prefix
+        let path = Path::new("src/lib.rs");
+        let result = store.nodes_by_file(path);
+        assert_eq!(result.len(), 1, "Should find node with ./src/lib.rs when searching for src/lib.rs");
+        assert_eq!(result[0], node_id);
+    }
+
+    #[test]
+    fn test_nodes_by_file_search_with_dot_slash() {
+        let mut store = PetGraphStore::new();
+        // Node stored without "./" prefix
+        let node = create_test_node_with_path("func1", "src/lib.rs");
+        let node_id = node.id;
+        store.add_node(node).unwrap();
+
+        // Search with "./" prefix
+        let path = Path::new("./src/lib.rs");
+        let result = store.nodes_by_file(path);
+        assert_eq!(result.len(), 1, "Should find node with src/lib.rs when searching for ./src/lib.rs");
+        assert_eq!(result[0], node_id);
+    }
+
+    #[test]
+    fn test_nodes_by_file_suffix_match() {
+        let mut store = PetGraphStore::new();
+        // Node stored with full path
+        let node = create_test_node_with_path("func1", "/Users/test/project/src/lib.rs");
+        let node_id = node.id;
+        store.add_node(node).unwrap();
+
+        // Search with relative path (should match as suffix)
+        let path = Path::new("src/lib.rs");
+        let result = store.nodes_by_file(path);
+        assert_eq!(result.len(), 1, "Should find node with absolute path when searching with relative suffix");
+        assert_eq!(result[0], node_id);
+    }
+
+    #[test]
+    fn test_nodes_by_file_no_false_positives() {
+        let mut store = PetGraphStore::new();
+        let node1 = create_test_node_with_path("func1", "./src/lib.rs");
+        let node2 = create_test_node_with_path("func2", "./src/main.rs");
+        store.add_node(node1).unwrap();
+        store.add_node(node2).unwrap();
+
+        let path = Path::new("src/lib.rs");
+        let result = store.nodes_by_file(path);
+        assert_eq!(result.len(), 1, "Should only match lib.rs, not main.rs");
     }
 }

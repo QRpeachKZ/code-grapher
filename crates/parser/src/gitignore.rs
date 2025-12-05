@@ -56,7 +56,6 @@ impl GitignoreFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
 
     #[test]
     fn test_gitignore_filter_creation() {

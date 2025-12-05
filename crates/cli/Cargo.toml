@@ -47,3 +47,12 @@ glob = { workspace = true }
 
 # Progress bars
 indicatif = { workspace = true }
+
+# Random (for benchmark)
+rand = "0.8"
+
+# Temp files (for benchmark)
+tempfile = { workspace = true }
+
+# UUID
+uuid = { workspace = true }

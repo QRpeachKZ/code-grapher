@@ -22,7 +22,7 @@ pub struct ServeCommand {
     pub port: u16,
 
     /// Embedding model to use (bge-small, bge-base, bge-m3, nomic-coderank)
-    #[arg(long, default_value = "bge-small")]
+    #[arg(long, default_value = "bge-m3")]
     pub model: String,
 }
 
@@ -100,6 +100,8 @@ impl ServeCommand {
                 force: false,
                 include_deps: false,
                 model: self.model.clone(),
+                db: "qdrant".to_string(),
+                qdrant_url: "http://localhost:6334".to_string(),
                 debug: false,
                 verbose: false,
             };

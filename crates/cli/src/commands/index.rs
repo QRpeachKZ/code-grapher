@@ -3,18 +3,21 @@ use chrono::Utc;
 use clap::Args;
 use code_grapher_core::{
     GraphStore, IntegrationLink, IntegrationRole, ProjectInfo, ProjectRegistry, TextStore,
-    VectorStore,
+    VectorBackend, VectorStore,
 };
 use code_grapher_embedder::{create_embedder, EmbeddingModel};
 use code_grapher_parser::{FastApiDetector, HttpxDetector, IntegrationMatcher, PydanticExtractor};
 use code_grapher_storage::{
-    save_graph, IntegrationStore, LanceDbVectorStore, PetGraphStore, TantivyTextStore,
+    save_graph, IntegrationStore, LanceDbVectorStore, PetGraphStore, QdrantVectorStore,
+    TantivyTextStore,
 };
 use indicatif::{ProgressBar, ProgressStyle};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::Arc;
 use std::time::Instant;
 use tracing::{debug, warn};
 use walkdir::WalkDir;
@@ -36,8 +39,16 @@ pub struct IndexCommand {
     pub include_deps: bool,
 
     /// Embedding model to use (bge-small, bge-base, bge-m3, nomic-coderank)
-    #[arg(long, default_value = "bge-small")]
+    #[arg(long, default_value = "bge-m3")]
     pub model: String,
+
+    /// Vector database backend (lance, qdrant)
+    #[arg(long, default_value = "qdrant")]
+    pub db: String,
+
+    /// Qdrant server URL (only used with --db qdrant)
+    #[arg(long, default_value = "http://localhost:6334")]
+    pub qdrant_url: String,
 
     /// Enable debug output (warning: generates many tokens)
     #[arg(long)]
@@ -88,39 +99,79 @@ impl IndexCommand {
 
         fs::create_dir_all(&storage_dir)?;
 
+        // Parse vector backend
+        let vector_backend =
+            VectorBackend::from_str(&self.db).map_err(|e| anyhow::anyhow!("{}", e))?;
+
+        self.debug_log(&format!("Vector backend: {}", vector_backend));
+
         // Initialize embedder with progress
         let pb = self.create_spinner("Initializing embedder...");
         let embedder = create_embedder(embedding_model).await?;
         pb.finish_and_clear();
 
-        // Initialize vector store
-        let vector_store = LanceDbVectorStore::with_model_info(
-            &storage_dir.join("vectors.lance"),
-            "code_nodes",
-            Some(embedding_model.as_str().to_string()),
-            Some(embedding_model.dimension()),
-        )
-        .await?;
+        // Initialize vector store based on backend
+        let vector_store: Arc<dyn VectorStore> = match vector_backend {
+            VectorBackend::Lance => {
+                let lance_store = LanceDbVectorStore::with_model_info(
+                    &storage_dir.join("vectors.lance"),
+                    "code_nodes",
+                    Some(embedding_model.as_str().to_string()),
+                    Some(embedding_model.dimension()),
+                )
+                .await?;
 
-        // Check if migration is needed
-        if !self.force
-            && vector_store.needs_migration(embedding_model.as_str(), embedding_model.dimension())
-        {
-            let stored_model = vector_store
-                .get_model_name()
-                .unwrap_or("unknown".to_string());
-            let stored_dim = vector_store.get_dimension().unwrap_or(0);
+                // Check if migration is needed (only for Lance)
+                if !self.force
+                    && lance_store
+                        .needs_migration(embedding_model.as_str(), embedding_model.dimension())
+                {
+                    let stored_model = lance_store
+                        .get_model_name()
+                        .unwrap_or("unknown".to_string());
+                    let stored_dim = lance_store.get_dimension().unwrap_or(0);
 
-            eprintln!(
-                "⚠️  Model mismatch: {} ({} dims) → {} ({} dims)",
-                stored_model,
-                stored_dim,
-                embedding_model.as_str(),
-                embedding_model.dimension()
-            );
-            eprintln!("   Run with --force to re-index.");
-            anyhow::bail!("Embedding model mismatch. Re-run with --force to migrate.");
-        }
+                    eprintln!(
+                        "⚠️  Model mismatch: {} ({} dims) → {} ({} dims)",
+                        stored_model,
+                        stored_dim,
+                        embedding_model.as_str(),
+                        embedding_model.dimension()
+                    );
+                    eprintln!("   Run with --force to re-index.");
+                    anyhow::bail!("Embedding model mismatch. Re-run with --force to migrate.");
+                }
+
+                Arc::new(lance_store)
+            }
+            VectorBackend::Qdrant => {
+                let pb =
+                    self.create_spinner(&format!("Connecting to Qdrant ({})...", self.qdrant_url));
+
+                let qdrant_store = QdrantVectorStore::new(
+                    &self.qdrant_url,
+                    Some("code_nodes"),
+                    embedding_model.dimension(),
+                )
+                .await
+                .map_err(|e| anyhow::anyhow!("Failed to connect to Qdrant: {}", e))?;
+
+                // Verify connection
+                if !qdrant_store.health_check().await.unwrap_or(false) {
+                    pb.finish_and_clear();
+                    anyhow::bail!(
+                        "Cannot connect to Qdrant at {}. \
+                        Start Qdrant with: docker run -p 6333:6333 -p 6334:6334 qdrant/qdrant",
+                        self.qdrant_url
+                    );
+                }
+
+                pb.finish_and_clear();
+                println!("   Connected to Qdrant at {}", self.qdrant_url);
+
+                Arc::new(qdrant_store)
+            }
+        };
 
         let text_store = TantivyTextStore::new(&storage_dir.join("tantivy_index"))?;
         let mut graph_store = PetGraphStore::new();
