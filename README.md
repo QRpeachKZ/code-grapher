@@ -25,11 +25,15 @@ All running **100% locally** — your code never leaves your machine.
 
 ## Features
 
-- 🔍 **Semantic Code Search** — powered by `nomic-embed-text-v1.5` embeddings via ONNX Runtime
+- 🔍 **Semantic Code Search** — powered by BGE/Nomic embeddings via ONNX Runtime
 - 🕸️ **Graph RAG** — combines vector search with dependency graph traversal
 - 📊 **Call Graph Visualization** — ASCII trees, Mermaid diagrams, Graphviz DOT
 - 🔎 **Similarity Detection** — find duplicate and similar code patterns
 - 📈 **Impact Analysis** — assess refactoring risk with dependency tracking
+- 🌐 **HTTP Integration Detection** — analyze microservice dependencies
+- 💀 **Dead Code Detection** — find unused functions/methods
+- 🎯 **TOON Format** — token-optimized output (~60% smaller)
+- 📦 **Vector Backends** — LanceDB or Qdrant support
 - ⚡ **Incremental Indexing** — only re-index changed files
 - 🔌 **MCP Server** — works with Claude Desktop, Claude Code, and any MCP client
 - 🦀 **Written in Rust** — fast, reliable, single binary
@@ -66,46 +70,110 @@ Now Claude can search your codebase, find definitions, trace call graphs, and mo
 
 ## MCP Tools
 
-### Core Tools
+**22 tools** for code understanding and analysis.
+
+### Core Tools (8 tools)
 
 | Tool | Description |
 |------|-------------|
-| `search_code` | Semantic search with detail levels (minimal/summary/full) |
-| `get_definition` | Get full source of a symbol by name or UUID |
-| `get_callers` | Find what calls a function |
-| `get_callees` | Find what a function calls |
-| `get_related` | Get dependency subgraph around a symbol |
+| `search_code` | Semantic search with detail levels and TOON format support |
+| `get_definition` | Get full source of a symbol with context lines |
+| `get_callers` | Find what calls a function (supports TOON format) |
+| `get_callees` | Find what a function calls (supports TOON format) |
+| `get_related` | Get dependency subgraph (supports TOON format) |
+| `get_status` | Current project status and quick start hints |
+| `list_projects` | Show all indexed projects with fuzzy matching |
+| `select_project` | Switch between projects (supports aliases) |
 
-### Analysis Tools
+### Analysis Tools (6 tools)
 
 | Tool | Description |
 |------|-------------|
-| `get_call_graph` | Visualize call graph (tree/mermaid/dot formats) |
-| `find_similar_code` | Detect duplicate and similar code patterns |
+| `get_call_graph` | Visualize call graph (tree/mermaid/dot) |
+| `find_similar_code` | Detect duplicate code patterns |
 | `analyze_types` | Analyze type flow for functions |
-| `analyze_impact` | Assess refactoring risk with dependency analysis |
+| `analyze_impact` | Assess refactoring risk |
 | `get_dependencies` | Analyze symbol dependencies |
+| `find_dead_code` | **NEW** Detect unused code with confidence levels |
 
-### Navigation Tools
+### HTTP Integration Tools (5 tools)
+
+| Tool | Description |
+|------|-------------|
+| `list_integrations` | Show all HTTP endpoints and calls |
+| `get_api_consumers` | Find callers of an HTTP endpoint |
+| `get_api_provider` | Find handler for HTTP endpoint |
+| `analyze_api_impact` | Assess API change risk |
+| `get_service_graph` | Visualize service dependencies |
+
+### Navigation Tools (3 tools)
 
 | Tool | Description |
 |------|-------------|
 | `get_file_structure` | Outline of classes/functions in a file |
 | `list_symbols` | List all project symbols with filtering |
-| `list_projects` | Show all indexed projects |
-| `select_project` | Switch between indexed projects |
-| `get_status` | Current status and quick start hints |
 | `get_context7_card` | Get Context7 library info card |
+
+## Output Formats
+
+Tools support multiple output formats for optimal token efficiency:
+
+| Format | Description | Token Efficiency |
+|--------|-------------|------------------|
+| **text** (default) | Human-readable Markdown | Baseline |
+| **json** | Structured JSON | -20% |
+| **toon** | Token-Optimized Object Notation | **-60%** |
+
+**Supported in:** `search_code`, `get_callers`, `get_callees`, `get_related`
+
+Example:
+```bash
+# TOON format for minimal token usage
+code-grapher query "auth" --format toon
+```
+
+## Vector Backends
+
+Choose the right backend for your use case:
+
+| Backend | Description | Use Case |
+|---------|-------------|----------|
+| **qdrant** (default) | Qdrant Vector Search | Production, multi-project |
+| **lance** | LanceDB (Arrow/Parquet) | Single-project, embedded |
+
+### Qdrant Setup
+
+```bash
+# Start Qdrant with Docker
+docker run -p 6333:6333 -p 6334:6334 qdrant/qdrant
+
+# Index with Qdrant backend
+code-grapher index --db qdrant
+```
+
+### Backend Migration
+
+```bash
+# Migrate existing data from LanceDB to Qdrant
+code-grapher migrate --from lance --to qdrant
+
+# Benchmark all backends
+code-grapher benchmark --db all
+```
 
 ## CLI Commands
 
 ```bash
-code-grapher index              # Index current project
-code-grapher serve              # Start MCP server (stdio)
+code-grapher index                    # Index current project
+code-grapher index --db qdrant        # Use Qdrant backend
+code-grapher serve                    # Start MCP server (stdio)
 code-grapher serve --transport http --port 3000  # HTTP mode
-code-grapher start              # Index + serve
-code-grapher query "auth logic" # Quick search
-code-grapher status             # Show index stats
+code-grapher start                    # Index + serve
+code-grapher query "auth logic"       # Quick search
+code-grapher query "auth" --hybrid --rerank  # Hybrid search with reranking
+code-grapher projects list            # List indexed projects
+code-grapher benchmark --db all       # Benchmark vector backends
+code-grapher migrate --from lance --to qdrant  # Migrate data
 ```
 
 ## How It Works
@@ -113,7 +181,7 @@ code-grapher status             # Show index stats
 ```
 ┌─────────────┐     ┌─────────────┐     ┌─────────────┐
 │   Parser    │────▶│  Embedder   │────▶│   Storage   │
-│ tree-sitter │     │ ONNX+Nomic  │     │LanceDB+Graph│
+│ tree-sitter │     │  ONNX+BGE   │     │ Qdrant+Graph│
 └─────────────┘     └─────────────┘     └─────────────┘
                                               │
                                               ▼
@@ -124,10 +192,21 @@ code-grapher status             # Show index stats
 ```
 
 1. **Parser** extracts functions, classes, methods using tree-sitter (Python, Rust, Markdown)
-2. **Embedder** generates vector embeddings (nomic-embed-text-v1.5, 768-dim)
-3. **Storage** persists vectors (LanceDB), text (Tantivy BM25), and graph (petgraph)
+2. **Embedder** generates vector embeddings (BGE/Nomic models, 384-1024 dims)
+3. **Storage** persists vectors (Qdrant/LanceDB), text (Tantivy BM25), and graph (petgraph)
 4. **Retriever** hybrid search combining vector similarity, BM25, and graph traversal
-5. **MCP Server** exposes 16 tools to LLM clients
+5. **MCP Server** exposes 22 tools to LLM clients
+
+## Embedding Models
+
+| Model | Dims | Max Tokens | Acceleration |
+|-------|------|------------|--------------|
+| `bge-small` | 384 | 512 | CoreML (macOS) |
+| `bge-base` | 768 | 512 | CoreML (macOS) |
+| `bge-m3` | 1024 | **8192** | CoreML (macOS) |
+| `nomic-coderank` | 768 | 512 | CPU |
+
+**Recommendation:** Use `bge-m3` for long context or `bge-small` for speed.
 
 ## Configuration
 
@@ -135,14 +214,15 @@ Global config: `~/.local/share/code-grapher/config.toml`
 
 ```toml
 [embedding]
-model = "nomic-coderank"  # or "bge-small"
-device = "metal"          # "metal", "cpu", or "auto"
+model = "bge-small"       # bge-small, bge-base, bge-m3, nomic-coderank
 batch_size = 32
 
 [indexing]
 include_dependencies = false
 exclude_patterns = ["node_modules/**", "target/**", ".git/**"]
 show_progress = true
+vector_backend = "qdrant"  # lance or qdrant
+qdrant_url = "http://localhost:6334"
 
 [mcp]
 default_transport = "stdio"
@@ -164,16 +244,16 @@ include_dependencies = true
 - ✅ Python — full AST parsing with docstring extraction
 - ✅ Rust — functions, structs, impls, traits, modules
 - ✅ Markdown — documentation indexing with front matter support
-- 🔜 TypeScript/JavaScript
 
 ## Requirements
 
 - Rust 1.75+
-- ~200MB disk space (for embedding model)
+- ~400MB disk space (for embedding models)
+- Optional: Docker for Qdrant backend
 
 ## Hardware Acceleration
 
-- **Apple Silicon**: Uses Metal (CoreML) via ONNX Runtime for embeddings and Candle for reranking
+- **Apple Silicon**: Uses CoreML via ONNX Runtime for embeddings and Candle for reranking
 - **Other platforms**: Falls back to CPU
 
 ## Building from Source
