@@ -388,7 +388,7 @@ impl DeadCodeDetector {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use code_grapher_core::{CodeEdge, NodeId, Span};
+    use code_grapher_core::Span;
     use code_grapher_storage::PetGraphStore;
     use std::path::PathBuf;
     use uuid::Uuid;

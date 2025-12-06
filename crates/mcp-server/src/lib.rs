@@ -9,6 +9,7 @@ pub mod search_response;
 pub mod serialization;
 pub mod similarity;
 pub mod stdio;
+pub mod toon_format;
 pub mod tools;
 
 pub use detail_level::DetailLevel;
