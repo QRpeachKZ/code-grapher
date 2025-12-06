@@ -9,6 +9,7 @@ use glob::Pattern;
 
 use crate::detail_level::DetailLevel;
 use crate::search_response::{SearchResponse, SearchResultItem};
+use crate::toon_format::OutputFormat;
 
 /// Parameters for search code execution.
 #[derive(Debug, Clone)]
@@ -21,6 +22,9 @@ pub struct SearchParams {
 
     /// Response detail level.
     pub detail: DetailLevel,
+
+    /// Output format for the response (text/json/toon).
+    pub format: OutputFormat,
 
     /// Maximum lines of source code per result (only applies to detail="full").
     pub max_source_lines: usize,
@@ -44,6 +48,7 @@ impl Default for SearchParams {
             query: String::new(),
             k: 10,
             detail: DetailLevel::default(),
+            format: OutputFormat::Text,
             max_source_lines: 30,
             max_tokens: 4000,
             kind: "all".to_string(),
@@ -68,6 +73,10 @@ impl SearchParams {
 
         if let Some(detail) = params["detail"].as_str() {
             result.detail = DetailLevel::from_str_lossy(detail);
+        }
+
+        if let Some(format) = params["format"].as_str() {
+            result.format = OutputFormat::from_str(format);
         }
 
         if let Some(max_lines) = params["max_source_lines"].as_u64() {
@@ -144,6 +153,11 @@ impl SearchFormatter {
             hint,
             feedback,
         }
+    }
+
+    /// Format the response as TOON.
+    pub fn format_toon(response: &SearchResponse, query: &str, project_name: &str) -> String {
+        crate::toon_format::search_response_to_toon(response, query, project_name)
     }
 
     /// Format results while respecting token budget.
@@ -392,6 +406,22 @@ impl SearchFormatter {
     }
 }
 
+/// Auto-select an output format based on estimated token size.
+#[must_use]
+pub fn auto_select_format(result_count: usize, detail: DetailLevel) -> OutputFormat {
+    let estimated_tokens = match detail {
+        DetailLevel::Minimal => result_count * 50,
+        DetailLevel::Summary => result_count * 150,
+        DetailLevel::Full => result_count * 400,
+    };
+
+    if estimated_tokens > 2000 {
+        OutputFormat::Toon
+    } else {
+        OutputFormat::Text
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,6 +474,7 @@ mod tests {
             query: "test".to_string(),
             k: 10,
             detail: DetailLevel::Minimal,
+            format: OutputFormat::Text,
             max_source_lines: 30,
             max_tokens: 4000,
             kind: "all".to_string(),
@@ -467,6 +498,7 @@ mod tests {
             query: "test".to_string(),
             k: 10,
             detail: DetailLevel::Summary,
+            format: OutputFormat::Text,
             max_source_lines: 30,
             max_tokens: 4000,
             kind: "all".to_string(),
@@ -492,6 +524,7 @@ mod tests {
             query: "test".to_string(),
             k: 10,
             detail: DetailLevel::Full,
+            format: OutputFormat::Text,
             max_source_lines: 30,
             max_tokens: 4000,
             kind: "all".to_string(),
@@ -519,6 +552,7 @@ mod tests {
             query: "test".to_string(),
             k: 20,
             detail: DetailLevel::Full,
+            format: OutputFormat::Text,
             max_source_lines: 30,
             max_tokens: 2000, // Limited budget
             kind: "all".to_string(),
@@ -639,6 +673,7 @@ mod tests {
             "query": "test query",
             "k": 20,
             "detail": "minimal",
+            "format": "toon",
             "max_source_lines": 50,
             "max_tokens": 3000,
             "kind": "function",
@@ -649,6 +684,7 @@ mod tests {
         assert_eq!(params.query, "test query");
         assert_eq!(params.k, 20);
         assert_eq!(params.detail, DetailLevel::Minimal);
+        assert_eq!(params.format, OutputFormat::Toon);
         assert_eq!(params.max_source_lines, 50);
         assert_eq!(params.max_tokens, 3000);
         assert_eq!(params.kind, "function");

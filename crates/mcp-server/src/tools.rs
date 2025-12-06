@@ -1,10 +1,12 @@
 use code_grapher_core::{
-    DependencyInfo, Direction, Embedder, NodeKind, ProjectRegistry, Result, UsageType,
+    CodeGrapherError, DependencyInfo, Direction, Embedder, NodeKind, ProjectRegistry, Result,
+    UsageType,
 };
 use code_grapher_retriever::{
     GraphEnhancedRetriever, HybridSearch, RerankDecision, RetrievalFeedback, SimplePipeline,
 };
 use regex::Regex;
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,8 +19,10 @@ use crate::dead_code::DeadCodeDetector;
 use crate::integration_tools::IntegrationToolRegistry;
 use crate::project_manager::ProjectManager;
 use crate::protocol::{ToolDefinition, ToolResult};
-use crate::search_formatter::{SearchFormatter, SearchParams};
+use crate::serialization;
+use crate::search_formatter::{auto_select_format, SearchFormatter, SearchParams};
 use crate::similarity::{SimilarityDetector, SimilarityThreshold};
+use crate::toon_format::{self, OutputFormat, RelationRow};
 
 pub struct ToolRegistry {
     embedder: Arc<dyn Embedder>,
@@ -257,6 +261,11 @@ Auto-reranking is disabled for:
                         "default": "summary",
                         "description": "Response detail level. minimal: ~50 tokens/result, summary: ~150, full: ~400"
                     },
+                    "format": {
+                        "type": "string",
+                        "enum": ["text", "json", "toon"],
+                        "description": "Output format (default: text)"
+                    },
                     "rerank": {
                         "type": "string",
                         "enum": ["auto", "always", "never"],
@@ -339,6 +348,11 @@ Use this after search_code(detail="minimal") to get full source for specific sym
                     "max_results": {
                         "type": "integer",
                         "default": 10
+                    },
+                    "format": {
+                        "type": "string",
+                        "enum": ["text", "json", "toon"],
+                        "description": "Output format (default: text)"
                     }
                 },
                 "required": ["symbol"]
@@ -359,6 +373,11 @@ Use this after search_code(detail="minimal") to get full source for specific sym
                     "max_results": {
                         "type": "integer",
                         "default": 10
+                    },
+                    "format": {
+                        "type": "string",
+                        "enum": ["text", "json", "toon"],
+                        "description": "Output format (default: text)"
                     }
                 },
                 "required": ["symbol"]
@@ -387,6 +406,11 @@ Use this after search_code(detail="minimal") to get full source for specific sym
                         "type": "boolean",
                         "description": "Include full source code for each node",
                         "default": false
+                    },
+                    "format": {
+                        "type": "string",
+                        "enum": ["text", "json", "toon"],
+                        "description": "Output format (default: text)"
                     }
                 },
                 "required": ["symbol"]
@@ -918,6 +942,7 @@ Example:
 
     async fn search_code(&self, params: Value) -> Result<ToolResult> {
         let search_params = SearchParams::from_json(&params);
+        let format_arg = params["format"].as_str().map(OutputFormat::from_str);
 
         if search_params.query.is_empty() {
             return Err(code_grapher_core::CodeGrapherError::McpError(
@@ -1015,8 +1040,20 @@ Example:
         let response =
             SearchFormatter::format_results_with_feedback(&results, &search_params, feedback);
 
-        // Convert to human-readable text output
-        let output = response.to_text(&loaded_project.info.name, &search_params.query);
+        // Select output format
+        let output_format =
+            format_arg.unwrap_or_else(|| auto_select_format(response.returned, search_params.detail));
+
+        let output = match output_format {
+            OutputFormat::Json => serialization::to_compact_json(&response)
+                .map_err(|e| CodeGrapherError::McpError(e.to_string()))?,
+            OutputFormat::Toon => SearchFormatter::format_toon(
+                &response,
+                &search_params.query,
+                &loaded_project.info.name,
+            ),
+            OutputFormat::Text => response.to_text(&loaded_project.info.name, &search_params.query),
+        };
 
         Ok(ToolResult::success(output))
     }
@@ -1140,6 +1177,11 @@ Example:
         let graph_store = loaded_project.graph_store.read().await;
         let vector_store = loaded_project.vector_store.read().await;
 
+        let format = params["format"]
+            .as_str()
+            .map(OutputFormat::from_str)
+            .unwrap_or_default();
+
         // Find the node
         let all_nodes = graph_store.all_nodes();
         let node = all_nodes
@@ -1156,23 +1198,45 @@ Example:
             Some(code_grapher_core::EdgeKind::Calls),
         );
 
-        let mut output = format!(
-            "📞 Callers of {} in project: {}\n",
-            node.qualified_name, loaded_project.info.name
-        );
-        output.push_str(&format!("Found {} callers:\n\n", caller_ids.len()));
-
-        for (i, caller_id) in caller_ids.iter().take(max_results).enumerate() {
+        let mut rows = Vec::new();
+        for caller_id in caller_ids.iter().take(max_results) {
             if let Some(caller) = vector_store.get(*caller_id).await? {
-                output.push_str(&format!(
-                    "{}. {} - {}:{}\n",
-                    i + 1,
-                    caller.qualified_name,
-                    caller.file_path.display(),
-                    caller.span.start_line
-                ));
+                rows.push(RelationRow {
+                    name: caller.qualified_name.clone(),
+                    file: caller.file_path.display().to_string(),
+                    line: caller.span.start_line,
+                    edge: "calls".to_string(),
+                });
             }
         }
+
+        let output = match format {
+            OutputFormat::Json => serialization::to_compact_json(&rows)
+                .map_err(|e| CodeGrapherError::McpError(e.to_string()))?,
+            OutputFormat::Toon => toon_format::relations_to_toon(
+                &node.qualified_name,
+                "callers",
+                &rows,
+            ),
+            OutputFormat::Text => {
+                let mut output = format!(
+                    "📞 Callers of {} in project: {}\n",
+                    node.qualified_name, loaded_project.info.name
+                );
+                output.push_str(&format!("Found {} callers:\n\n", caller_ids.len()));
+
+                for (i, row) in rows.iter().enumerate() {
+                    output.push_str(&format!(
+                        "{}. {} - {}:{}\n",
+                        i + 1,
+                        row.name,
+                        row.file,
+                        row.line
+                    ));
+                }
+                output
+            }
+        };
 
         Ok(ToolResult::success(output))
     }
@@ -1183,6 +1247,11 @@ Example:
         })?;
 
         let max_results = params["max_results"].as_u64().unwrap_or(10) as usize;
+
+        let format = params["format"]
+            .as_str()
+            .map(OutputFormat::from_str)
+            .unwrap_or_default();
 
         // Get current project from ProjectManager (with graceful error)
         let loaded_project = match self.require_project().await {
@@ -1209,23 +1278,45 @@ Example:
             Some(code_grapher_core::EdgeKind::Calls),
         );
 
-        let mut output = format!(
-            "📤 Callees of {} in project: {}\n",
-            node.qualified_name, loaded_project.info.name
-        );
-        output.push_str(&format!("Found {} callees:\n\n", callee_ids.len()));
-
-        for (i, callee_id) in callee_ids.iter().take(max_results).enumerate() {
+        let mut rows = Vec::new();
+        for callee_id in callee_ids.iter().take(max_results) {
             if let Some(callee) = vector_store.get(*callee_id).await? {
-                output.push_str(&format!(
-                    "{}. {} - {}:{}\n",
-                    i + 1,
-                    callee.qualified_name,
-                    callee.file_path.display(),
-                    callee.span.start_line
-                ));
+                rows.push(RelationRow {
+                    name: callee.qualified_name.clone(),
+                    file: callee.file_path.display().to_string(),
+                    line: callee.span.start_line,
+                    edge: "calls".to_string(),
+                });
             }
         }
+
+        let output = match format {
+            OutputFormat::Json => serialization::to_compact_json(&rows)
+                .map_err(|e| CodeGrapherError::McpError(e.to_string()))?,
+            OutputFormat::Toon => toon_format::relations_to_toon(
+                &node.qualified_name,
+                "callees",
+                &rows,
+            ),
+            OutputFormat::Text => {
+                let mut output = format!(
+                    "📤 Callees of {} in project: {}\n",
+                    node.qualified_name, loaded_project.info.name
+                );
+                output.push_str(&format!("Found {} callees:\n\n", callee_ids.len()));
+
+                for (i, row) in rows.iter().enumerate() {
+                    output.push_str(&format!(
+                        "{}. {} - {}:{}\n",
+                        i + 1,
+                        row.name,
+                        row.file,
+                        row.line
+                    ));
+                }
+                output
+            }
+        };
 
         Ok(ToolResult::success(output))
     }
@@ -1237,6 +1328,11 @@ Example:
 
         let depth = params["depth"].as_u64().unwrap_or(1) as usize;
         let include_source = params["include_source"].as_bool().unwrap_or(false);
+
+        let format = params["format"]
+            .as_str()
+            .map(OutputFormat::from_str)
+            .unwrap_or_default();
 
         // Get current project from ProjectManager (with graceful error)
         let loaded_project = match self.require_project().await {
@@ -1258,50 +1354,126 @@ Example:
         // Get subgraph
         let subgraph = graph_store.traverse(node.id, depth.min(3), Direction::Both);
 
-        let mut output = format!(
-            "🔗 Related symbols for {} in project: {} (depth {})\n\n",
-            node.qualified_name, loaded_project.info.name, depth
-        );
-        output.push_str(&format!(
-            "Found {} nodes and {} edges\n\n",
-            subgraph.nodes.len(),
-            subgraph.edges.len()
-        ));
+        let mut caller_rows = Vec::new();
+        let mut callee_rows = Vec::new();
 
-        output.push_str("Nodes:\n");
-        for (i, n) in subgraph.nodes.iter().enumerate() {
-            output.push_str(&format!(
-                "{}. {} ({}) - {}:{}\n",
-                i + 1,
-                n.qualified_name,
-                n.kind.as_str(),
-                n.file_path.display(),
-                n.span.start_line
-            ));
+        for edge in &subgraph.edges {
+            if edge.kind != code_grapher_core::EdgeKind::Calls {
+                continue;
+            }
 
-            if include_source {
-                let lang = detect_language_from_path(&n.file_path);
-                output.push_str(&format!("   ```{}\n", lang));
-                output.push_str(&format!("   {}\n", n.source_code.replace('\n', "\n   ")));
-                output.push_str("   ```\n");
+            if edge.to_id == node.id {
+                if let Some(from) = subgraph.nodes.iter().find(|n| n.id == edge.from_id) {
+                    caller_rows.push(RelationRow {
+                        name: from.qualified_name.clone(),
+                        file: from.file_path.display().to_string(),
+                        line: from.span.start_line,
+                        edge: "calls".to_string(),
+                    });
+                }
+            } else if edge.from_id == node.id {
+                if let Some(to) = subgraph.nodes.iter().find(|n| n.id == edge.to_id) {
+                    callee_rows.push(RelationRow {
+                        name: to.qualified_name.clone(),
+                        file: to.file_path.display().to_string(),
+                        line: to.span.start_line,
+                        edge: "calls".to_string(),
+                    });
+                }
             }
         }
 
-        output.push_str("\nEdges:\n");
-        for (i, edge) in subgraph.edges.iter().enumerate() {
-            let from = subgraph.nodes.iter().find(|n| n.id == edge.from_id);
-            let to = subgraph.nodes.iter().find(|n| n.id == edge.to_id);
+        let parent_row = if let Some(parent_id) = graph_store.parent(node.id) {
+            match graph_store.get_node(parent_id)? {
+                Some(parent) => Some(RelationRow {
+                    name: parent.qualified_name,
+                    file: parent.file_path.display().to_string(),
+                    line: parent.span.start_line,
+                    edge: "parent".to_string(),
+                }),
+                None => None,
+            }
+        } else {
+            None
+        };
 
-            if let (Some(from), Some(to)) = (from, to) {
+        let output = match format {
+            OutputFormat::Json => {
+                #[derive(Serialize)]
+                struct RelatedPayload {
+                    symbol: String,
+                    depth: usize,
+                    callers: Vec<RelationRow>,
+                    callees: Vec<RelationRow>,
+                    parent: Option<RelationRow>,
+                }
+
+                let payload = RelatedPayload {
+                    symbol: node.qualified_name.clone(),
+                    depth,
+                    callers: caller_rows,
+                    callees: callee_rows,
+                    parent: parent_row,
+                };
+
+                serialization::to_compact_json(&payload)
+                    .map_err(|e| CodeGrapherError::McpError(e.to_string()))?
+            }
+            OutputFormat::Toon => toon_format::related_to_toon(
+                &node.qualified_name,
+                depth,
+                &caller_rows,
+                &callee_rows,
+                parent_row.as_ref(),
+            ),
+            OutputFormat::Text => {
+                let mut output = format!(
+                    "🔗 Related symbols for {} in project: {} (depth {})\n\n",
+                    node.qualified_name, loaded_project.info.name, depth
+                );
                 output.push_str(&format!(
-                    "{}. {} {} {}\n",
-                    i + 1,
-                    from.name,
-                    edge.kind.as_str(),
-                    to.name
+                    "Found {} nodes and {} edges\n\n",
+                    subgraph.nodes.len(),
+                    subgraph.edges.len()
                 ));
+
+                output.push_str("Nodes:\n");
+                for (i, n) in subgraph.nodes.iter().enumerate() {
+                    output.push_str(&format!(
+                        "{}. {} ({}) - {}:{}\n",
+                        i + 1,
+                        n.qualified_name,
+                        n.kind.as_str(),
+                        n.file_path.display(),
+                        n.span.start_line
+                    ));
+
+                    if include_source {
+                        let lang = detect_language_from_path(&n.file_path);
+                        output.push_str(&format!("   ```{}\n", lang));
+                        output.push_str(&format!("   {}\n", n.source_code.replace('\n', "\n   ")));
+                        output.push_str("   ```\n");
+                    }
+                }
+
+                output.push_str("\nEdges:\n");
+                for (i, edge) in subgraph.edges.iter().enumerate() {
+                    let from = subgraph.nodes.iter().find(|n| n.id == edge.from_id);
+                    let to = subgraph.nodes.iter().find(|n| n.id == edge.to_id);
+
+                    if let (Some(from), Some(to)) = (from, to) {
+                        output.push_str(&format!(
+                            "{}. {} {} {}\n",
+                            i + 1,
+                            from.name,
+                            edge.kind.as_str(),
+                            to.name
+                        ));
+                    }
+                }
+                output
             }
-        }
+        };
 
         Ok(ToolResult::success(output))
     }
