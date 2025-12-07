@@ -9,6 +9,7 @@ pub mod search_response;
 pub mod serialization;
 pub mod similarity;
 pub mod stdio;
+pub mod tool_filtering;
 pub mod tools;
 pub mod toon_format;
 
@@ -21,4 +22,8 @@ pub use protocol::{JsonRpcRequest, JsonRpcResponse, ToolDefinition, ToolResult};
 pub use search_formatter::{SearchFormatter, SearchParams};
 pub use search_response::{SearchResponse, SearchResultItem};
 pub use stdio::StdioServer;
+pub use tool_filtering::{
+    DetailLevel as ToolDetailLevel, ListToolsParams, ListToolsResponse, ToolCategory, ToolInfo,
+    ToolMetadata, ToolMetadataRegistry,
+};
 pub use tools::ToolRegistry;

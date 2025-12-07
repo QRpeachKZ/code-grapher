@@ -22,6 +22,7 @@ use crate::protocol::{ToolDefinition, ToolResult};
 use crate::search_formatter::{auto_select_format, SearchFormatter, SearchParams};
 use crate::serialization;
 use crate::similarity::{SimilarityDetector, SimilarityThreshold};
+use crate::tool_filtering::{ListToolsParams, ToolMetadataRegistry};
 use crate::toon_format::{self, OutputFormat, RelationRow};
 
 pub struct ToolRegistry {
@@ -31,6 +32,8 @@ pub struct ToolRegistry {
     project_manager: Arc<ProjectManager>,
     // Optional integration tools (for HTTP integration detection)
     integration_tools: Option<IntegrationToolRegistry>,
+    // Tool metadata for filtering and discovery
+    metadata_registry: ToolMetadataRegistry,
 }
 
 impl ToolRegistry {
@@ -45,6 +48,7 @@ impl ToolRegistry {
             project_registry,
             project_manager,
             integration_tools: None,
+            metadata_registry: ToolMetadataRegistry::new(),
         }
     }
 
@@ -70,6 +74,7 @@ impl ToolRegistry {
             project_registry,
             project_manager,
             integration_tools: Some(integration_tools),
+            metadata_registry: ToolMetadataRegistry::new(),
         })
     }
 
@@ -85,6 +90,7 @@ impl ToolRegistry {
             project_registry,
             project_manager,
             integration_tools: Some(integration_tools),
+            metadata_registry: ToolMetadataRegistry::new(),
         }
     }
 
@@ -133,6 +139,7 @@ impl ToolRegistry {
 
     pub fn list_tools(&self) -> Vec<ToolDefinition> {
         let mut tools = vec![
+            self.list_tools_tool(), // New: Tool discovery meta-tool
             self.get_status_tool(),
             self.list_projects_tool(),
             self.select_project_tool(),
@@ -158,6 +165,51 @@ impl ToolRegistry {
         }
 
         tools
+    }
+
+    /// Get metadata registry for tool filtering.
+    pub fn metadata_registry(&self) -> &ToolMetadataRegistry {
+        &self.metadata_registry
+    }
+
+    fn list_tools_tool(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: "list_tools".to_string(),
+            description: r#"List available tools filtered by category or search query. Use this first to discover relevant tools before calling them.
+
+Categories:
+- project: get_status, list_projects, select_project
+- search: search_code, get_definition, find_similar_code
+- graph: get_callers, get_callees, get_related, get_call_graph
+- analysis: analyze_types, analyze_impact, get_file_structure, list_symbols, get_dependencies, find_dead_code
+- http: list_integrations, get_api_consumers, get_api_provider, analyze_api_impact
+
+Detail levels:
+- name: Just tool names (~10 tokens)
+- summary: Names + short descriptions (~30 tokens/tool)
+- full: Complete descriptions + input schemas (~150 tokens/tool)"#
+                .to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "category": {
+                        "type": "string",
+                        "enum": ["all", "project", "search", "graph", "analysis", "http"],
+                        "description": "Filter tools by category"
+                    },
+                    "query": {
+                        "type": "string",
+                        "description": "Search tools by name or description"
+                    },
+                    "detail": {
+                        "type": "string",
+                        "enum": ["name", "summary", "full"],
+                        "default": "summary",
+                        "description": "Level of detail: name only, name+description, or full schema"
+                    }
+                }
+            }),
+        }
     }
 
     fn get_status_tool(&self) -> ToolDefinition {
@@ -753,6 +805,7 @@ Example:
         }
 
         match name {
+            "list_tools" => self.execute_list_tools(params).await,
             "get_status" => self.get_status(params).await,
             "list_projects" => self.list_projects(params).await,
             "select_project" => self.select_project(params).await,
@@ -772,6 +825,52 @@ Example:
             "find_dead_code" => self.find_dead_code(params).await,
             _ => Ok(ToolResult::error(format!("Unknown tool: {}", name))),
         }
+    }
+
+    async fn execute_list_tools(&self, params: Value) -> Result<ToolResult> {
+        let list_params: ListToolsParams = serde_json::from_value(params).unwrap_or_default();
+        let response = self.metadata_registry.execute_list_tools(list_params);
+
+        // Format output as text
+        let mut output = format!("🔧 Available Tools ({} found)\n", response.total);
+        output.push_str("═".repeat(40).as_str());
+        output.push('\n');
+
+        for tool in &response.tools {
+            output.push_str(&format!("\n• {}", tool.name));
+
+            if let Some(ref cat) = tool.category {
+                output.push_str(&format!(" [{}]", cat));
+            }
+            output.push('\n');
+
+            if let Some(ref desc) = tool.description {
+                output.push_str(&format!("  {}\n", desc));
+            }
+
+            if let Some(ref schema) = tool.input_schema {
+                if let Some(props) = schema.get("properties") {
+                    if let Some(obj) = props.as_object() {
+                        if !obj.is_empty() {
+                            output.push_str("  Parameters:\n");
+                            for (key, val) in obj {
+                                let type_str = val.get("type").and_then(|t| t.as_str()).unwrap_or("any");
+                                let desc_str = val.get("description").and_then(|d| d.as_str()).unwrap_or("");
+                                output.push_str(&format!("    - {}: {} {}\n", key, type_str,
+                                    if desc_str.is_empty() { String::new() } else { format!("({})", desc_str) }
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(hint) = response.hint {
+            output.push_str(&format!("\n💡 {}\n", hint));
+        }
+
+        Ok(ToolResult::success(output))
     }
 
     async fn get_status(&self, _params: Value) -> Result<ToolResult> {
