@@ -1,5 +1,6 @@
 pub mod chunker;
 pub mod comments;
+pub mod context_extractor;
 pub mod docstring;
 pub mod fastapi_detector;
 pub mod gitignore;
@@ -10,8 +11,9 @@ pub mod pydantic_extractor;
 pub mod python;
 pub mod rust;
 
-pub use chunker::*;
+pub use chunker::{Chunker, ChunkingContext};
 pub use comments::{PythonCommentParser, RustCommentParser};
+pub use context_extractor::ContextExtractor;
 pub use docstring::DocstringParser;
 pub use fastapi_detector::FastApiDetector;
 pub use gitignore::GitignoreFilter;

@@ -270,6 +270,7 @@ impl DescriptionGenerator for AnthropicGenerator {
             kind: code_grapher_core::ChunkType::Definition,
             parent_id: uuid::Uuid::nil(),
             llm_description: None,
+            context: None,
         };
 
         match self.generate(&test_chunk, None).await {

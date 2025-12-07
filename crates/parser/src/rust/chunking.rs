@@ -34,6 +34,7 @@ impl RustChunker {
             kind,
             parent_id,
             llm_description: None,
+            context: None,
         }
     }
 
@@ -268,6 +269,7 @@ impl Chunker for RustChunker {
                 kind: ChunkType::Definition,
                 parent_id,
                 llm_description: None,
+                context: None,
             });
 
             // 2. Process body
@@ -285,6 +287,7 @@ impl Chunker for RustChunker {
                 kind: ChunkType::Definition,
                 parent_id,
                 llm_description: None,
+                context: None,
             });
         }
 

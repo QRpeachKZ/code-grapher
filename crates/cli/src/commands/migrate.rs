@@ -66,8 +66,7 @@ impl MigrateCommand {
         // Parse backends
         let from_backend =
             VectorBackend::from_str(&self.from).map_err(|e| anyhow::anyhow!("{}", e))?;
-        let to_backend =
-            VectorBackend::from_str(&self.to).map_err(|e| anyhow::anyhow!("{}", e))?;
+        let to_backend = VectorBackend::from_str(&self.to).map_err(|e| anyhow::anyhow!("{}", e))?;
 
         if from_backend == to_backend {
             anyhow::bail!("Source and target backends must be different");
@@ -120,9 +119,10 @@ impl MigrateCommand {
                 let pb =
                     self.create_spinner(&format!("Connecting to Qdrant ({})...", self.qdrant_url));
 
-                let store = QdrantVectorStore::new(&self.qdrant_url, Some(&self.collection), dimension)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("Failed to connect to Qdrant: {}", e))?;
+                let store =
+                    QdrantVectorStore::new(&self.qdrant_url, Some(&self.collection), dimension)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("Failed to connect to Qdrant: {}", e))?;
 
                 if !store.health_check().await.unwrap_or(false) {
                     pb.finish_and_clear();
@@ -193,7 +193,11 @@ impl MigrateCommand {
         let vectors_data: VectorsJson = serde_json::from_str(&data)
             .map_err(|e| anyhow::anyhow!("Failed to parse vectors.json: {}", e))?;
 
-        let nodes: Vec<CodeNode> = vectors_data.vectors.iter().map(|v| v.node.clone()).collect();
+        let nodes: Vec<CodeNode> = vectors_data
+            .vectors
+            .iter()
+            .map(|v| v.node.clone())
+            .collect();
         let embeddings: Vec<Vec<f32>> = vectors_data
             .vectors
             .iter()

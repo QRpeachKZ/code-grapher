@@ -19,8 +19,8 @@ use crate::dead_code::DeadCodeDetector;
 use crate::integration_tools::IntegrationToolRegistry;
 use crate::project_manager::ProjectManager;
 use crate::protocol::{ToolDefinition, ToolResult};
-use crate::serialization;
 use crate::search_formatter::{auto_select_format, SearchFormatter, SearchParams};
+use crate::serialization;
 use crate::similarity::{SimilarityDetector, SimilarityThreshold};
 use crate::toon_format::{self, OutputFormat, RelationRow};
 
@@ -1041,8 +1041,8 @@ Example:
             SearchFormatter::format_results_with_feedback(&results, &search_params, feedback);
 
         // Select output format
-        let output_format =
-            format_arg.unwrap_or_else(|| auto_select_format(response.returned, search_params.detail));
+        let output_format = format_arg
+            .unwrap_or_else(|| auto_select_format(response.returned, search_params.detail));
 
         let output = match output_format {
             OutputFormat::Json => serialization::to_compact_json(&response)
@@ -1213,11 +1213,9 @@ Example:
         let output = match format {
             OutputFormat::Json => serialization::to_compact_json(&rows)
                 .map_err(|e| CodeGrapherError::McpError(e.to_string()))?,
-            OutputFormat::Toon => toon_format::relations_to_toon(
-                &node.qualified_name,
-                "callers",
-                &rows,
-            ),
+            OutputFormat::Toon => {
+                toon_format::relations_to_toon(&node.qualified_name, "callers", &rows)
+            }
             OutputFormat::Text => {
                 let mut output = format!(
                     "📞 Callers of {} in project: {}\n",
@@ -1293,11 +1291,9 @@ Example:
         let output = match format {
             OutputFormat::Json => serialization::to_compact_json(&rows)
                 .map_err(|e| CodeGrapherError::McpError(e.to_string()))?,
-            OutputFormat::Toon => toon_format::relations_to_toon(
-                &node.qualified_name,
-                "callees",
-                &rows,
-            ),
+            OutputFormat::Toon => {
+                toon_format::relations_to_toon(&node.qualified_name, "callees", &rows)
+            }
             OutputFormat::Text => {
                 let mut output = format!(
                     "📤 Callees of {} in project: {}\n",

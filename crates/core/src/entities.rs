@@ -694,6 +694,105 @@ impl MultiVectorEmbedding {
 }
 
 // ============================================================================
+// Context Injection for Chunk Embeddings
+// ============================================================================
+
+/// Kind of parent container for a code chunk.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ParentKind {
+    Class,
+    Module,
+    Impl,
+    Trait,
+}
+
+impl std::fmt::Display for ParentKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Class => write!(f, "class"),
+            Self::Module => write!(f, "module"),
+            Self::Impl => write!(f, "impl"),
+            Self::Trait => write!(f, "trait"),
+        }
+    }
+}
+
+/// Field information extracted from a class or struct.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FieldInfo {
+    pub name: String,
+    pub type_annotation: Option<String>,
+}
+
+/// Context about the parent container of a code chunk.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ParentContext {
+    pub kind: ParentKind,
+    pub name: String,
+    pub signature: Option<String>,
+    pub relevant_fields: Vec<FieldInfo>,
+}
+
+/// Import statement with used names.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportInfo {
+    pub statement: String,
+    pub used_names: Vec<String>,
+}
+
+/// Context information for a code chunk.
+///
+/// Used to inject relevant context (imports, parent class/module, type refs)
+/// into chunk content before embedding, improving search quality.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ChunkContext {
+    pub file_path: String,
+    pub imports: Vec<ImportInfo>,
+    pub parent: Option<ParentContext>,
+    pub type_refs: Vec<TypeRef>,
+}
+
+impl ChunkContext {
+    /// Generates header comments for injection into chunk content.
+    ///
+    /// The header is formatted as comments (# for Python, // for Rust)
+    /// and includes file path, imports, parent context, and relevant fields.
+    pub fn format_header(&self, is_rust: bool) -> String {
+        let comment = if is_rust { "//" } else { "#" };
+        let mut header = String::new();
+
+        // File path
+        if !self.file_path.is_empty() {
+            header.push_str(&format!("{} file: {}\n", comment, self.file_path));
+        }
+
+        // Imports
+        for import in &self.imports {
+            header.push_str(&format!("{} import: {}\n", comment, import.statement));
+        }
+
+        // Parent context
+        if let Some(parent) = &self.parent {
+            if let Some(sig) = &parent.signature {
+                header.push_str(&format!("{} {}: {}\n", comment, parent.kind, sig));
+            } else {
+                header.push_str(&format!("{} {}: {}\n", comment, parent.kind, parent.name));
+            }
+            for field in &parent.relevant_fields {
+                let type_str = field.type_annotation.as_deref().unwrap_or("?");
+                header.push_str(&format!("{}   {}: {}\n", comment, field.name, type_str));
+            }
+        }
+
+        if !header.is_empty() {
+            header.push('\n');
+        }
+
+        header
+    }
+}
+
+// ============================================================================
 // Phase 8: HTTP Integration Detection Types
 // ============================================================================
 

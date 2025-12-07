@@ -158,11 +158,7 @@ impl QdrantVectorStore {
                     .and_then(|r| r.points_count)
                     .unwrap_or(0);
                 // Default to 0 if collection info is unavailable
-                let segments_count = info
-                    .result
-                    .as_ref()
-                    .map(|r| r.segments_count)
-                    .unwrap_or(0);
+                let segments_count = info.result.as_ref().map(|r| r.segments_count).unwrap_or(0);
                 Ok(Some((points_count, segments_count)))
             }
             Err(_) => Ok(None),

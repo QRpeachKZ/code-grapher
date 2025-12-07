@@ -85,13 +85,20 @@ impl SemanticBenchmarkCommand {
         println!("═══════════════════════════════════════════════════════════════");
         println!("  Semantic Search Quality Benchmark");
         println!("═══════════════════════════════════════════════════════════════");
-        println!("  Model: {} | With Descriptions: {}", self.model, self.with_descriptions);
+        println!(
+            "  Model: {} | With Descriptions: {}",
+            self.model, self.with_descriptions
+        );
         println!("═══════════════════════════════════════════════════════════════\n");
 
         // Generate test data
         println!("📊 Generating test data...");
         let (nodes, test_cases) = Self::generate_test_data();
-        println!("   {} code nodes, {} test queries\n", nodes.len(), test_cases.len());
+        println!(
+            "   {} code nodes, {} test queries\n",
+            nodes.len(),
+            test_cases.len()
+        );
 
         // Create embedder
         println!("🔧 Loading embedding model: {}...", self.model);
@@ -101,21 +108,26 @@ impl SemanticBenchmarkCommand {
 
         // Embed all code nodes
         println!("🔢 Embedding code nodes...");
-        let code_texts: Vec<String> = nodes.iter().map(|n| {
-            if self.with_descriptions {
-                // Simulate LLM descriptions by using extended text
-                Self::get_code_with_description(n)
-            } else {
-                n.to_embedding_text()
-            }
-        }).collect();
+        let code_texts: Vec<String> = nodes
+            .iter()
+            .map(|n| {
+                if self.with_descriptions {
+                    // Simulate LLM descriptions by using extended text
+                    Self::get_code_with_description(n)
+                } else {
+                    n.to_embedding_text()
+                }
+            })
+            .collect();
 
         let code_embeddings = embedder.embed_batch(&code_texts).await?;
         println!("   {} embeddings generated\n", code_embeddings.len());
 
         // Run benchmark
         println!("🔍 Running search benchmark...");
-        let result = self.run_benchmark(&embedder, &nodes, &code_embeddings, &test_cases).await?;
+        let result = self
+            .run_benchmark(&embedder, &nodes, &code_embeddings, &test_cases)
+            .await?;
 
         // Output results
         match self.output.as_str() {
@@ -180,7 +192,8 @@ impl SemanticBenchmarkCommand {
                 .map(|(i, _)| nodes[*i].id)
                 .collect();
 
-            let relevant_set: HashSet<NodeId> = test_case.relevant_code_ids.iter().copied().collect();
+            let relevant_set: HashSet<NodeId> =
+                test_case.relevant_code_ids.iter().copied().collect();
 
             // MRR: position of first relevant result
             let first_relevant_pos = top_10
@@ -191,9 +204,25 @@ impl SemanticBenchmarkCommand {
             mrr_sum += first_relevant_pos;
 
             // Precision@k
-            let hits_at_1 = if top_10.first().map(|id| relevant_set.contains(id)).unwrap_or(false) { 1.0 } else { 0.0 };
-            let hits_at_5: usize = top_10.iter().take(5).filter(|id| relevant_set.contains(id)).count();
-            let hits_at_10: usize = top_10.iter().take(10).filter(|id| relevant_set.contains(id)).count();
+            let hits_at_1 = if top_10
+                .first()
+                .map(|id| relevant_set.contains(id))
+                .unwrap_or(false)
+            {
+                1.0
+            } else {
+                0.0
+            };
+            let hits_at_5: usize = top_10
+                .iter()
+                .take(5)
+                .filter(|id| relevant_set.contains(id))
+                .count();
+            let hits_at_10: usize = top_10
+                .iter()
+                .take(10)
+                .filter(|id| relevant_set.contains(id))
+                .count();
 
             p_at_1_sum += hits_at_1;
             p_at_5_sum += hits_at_5 as f64 / 5.0;
@@ -221,11 +250,17 @@ impl SemanticBenchmarkCommand {
                 .map(|i| 1.0 / (i as f64 + 2.0).log2())
                 .sum();
 
-            let ndcg = if ideal_dcg > 0.0 { dcg / ideal_dcg } else { 0.0 };
+            let ndcg = if ideal_dcg > 0.0 {
+                dcg / ideal_dcg
+            } else {
+                0.0
+            };
             ndcg_sum += ndcg;
 
             // Per-category metrics
-            let entry = category_metrics.entry(test_case.category.clone()).or_insert((0.0, 0.0, 0));
+            let entry = category_metrics
+                .entry(test_case.category.clone())
+                .or_insert((0.0, 0.0, 0));
             entry.0 += first_relevant_pos;
             entry.1 += hits_at_5 as f64 / 5.0;
             entry.2 += 1;
@@ -236,11 +271,14 @@ impl SemanticBenchmarkCommand {
         let category_results: HashMap<String, CategoryMetrics> = category_metrics
             .into_iter()
             .map(|(cat, (mrr, p5, count))| {
-                (cat, CategoryMetrics {
-                    mrr: mrr / count as f64,
-                    precision_at_5: p5 / count as f64,
-                    count,
-                })
+                (
+                    cat,
+                    CategoryMetrics {
+                        mrr: mrr / count as f64,
+                        precision_at_5: p5 / count as f64,
+                        count,
+                    },
+                )
             })
             .collect();
 
@@ -295,14 +333,21 @@ impl SemanticBenchmarkCommand {
     }
 
     fn compare_results(&self, current: &SemanticBenchmarkResult, path: &PathBuf) -> Result<()> {
-        let previous: SemanticBenchmarkResult = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+        let previous: SemanticBenchmarkResult =
+            serde_json::from_str(&std::fs::read_to_string(path)?)?;
 
         println!("\n═══════════════════════════════════════════════════════════════");
         println!("  COMPARISON: Before vs After");
         println!("═══════════════════════════════════════════════════════════════\n");
 
-        println!("  Before: {} (descriptions: {})", previous.model, previous.with_descriptions);
-        println!("  After:  {} (descriptions: {})\n", current.model, current.with_descriptions);
+        println!(
+            "  Before: {} (descriptions: {})",
+            previous.model, previous.with_descriptions
+        );
+        println!(
+            "  After:  {} (descriptions: {})\n",
+            current.model, current.with_descriptions
+        );
 
         let delta = |before: f64, after: f64| -> String {
             let diff = (after - before) * 100.0;
@@ -316,20 +361,41 @@ impl SemanticBenchmarkCommand {
         println!("  ┌──────────────────┬──────────┬──────────┬───────────┐");
         println!("  │ Metric           │  Before  │  After   │   Delta   │");
         println!("  ├──────────────────┼──────────┼──────────┼───────────┤");
-        println!("  │ MRR              │   {:.3}  │   {:.3}  │  {}  │",
-            previous.mrr, current.mrr, delta(previous.mrr, current.mrr));
-        println!("  │ Precision@1      │   {:.3}  │   {:.3}  │  {}  │",
-            previous.precision_at_1, current.precision_at_1, delta(previous.precision_at_1, current.precision_at_1));
-        println!("  │ Precision@5      │   {:.3}  │   {:.3}  │  {}  │",
-            previous.precision_at_5, current.precision_at_5, delta(previous.precision_at_5, current.precision_at_5));
-        println!("  │ Precision@10     │   {:.3}  │   {:.3}  │  {}  │",
-            previous.precision_at_10, current.precision_at_10, delta(previous.precision_at_10, current.precision_at_10));
-        println!("  │ nDCG@10          │   {:.3}  │   {:.3}  │  {}  │",
-            previous.ndcg_at_10, current.ndcg_at_10, delta(previous.ndcg_at_10, current.ndcg_at_10));
+        println!(
+            "  │ MRR              │   {:.3}  │   {:.3}  │  {}  │",
+            previous.mrr,
+            current.mrr,
+            delta(previous.mrr, current.mrr)
+        );
+        println!(
+            "  │ Precision@1      │   {:.3}  │   {:.3}  │  {}  │",
+            previous.precision_at_1,
+            current.precision_at_1,
+            delta(previous.precision_at_1, current.precision_at_1)
+        );
+        println!(
+            "  │ Precision@5      │   {:.3}  │   {:.3}  │  {}  │",
+            previous.precision_at_5,
+            current.precision_at_5,
+            delta(previous.precision_at_5, current.precision_at_5)
+        );
+        println!(
+            "  │ Precision@10     │   {:.3}  │   {:.3}  │  {}  │",
+            previous.precision_at_10,
+            current.precision_at_10,
+            delta(previous.precision_at_10, current.precision_at_10)
+        );
+        println!(
+            "  │ nDCG@10          │   {:.3}  │   {:.3}  │  {}  │",
+            previous.ndcg_at_10,
+            current.ndcg_at_10,
+            delta(previous.ndcg_at_10, current.ndcg_at_10)
+        );
         println!("  └──────────────────┴──────────┴──────────┴───────────┘");
 
         // Summary
-        let improvement = (current.precision_at_5 - previous.precision_at_5) / previous.precision_at_5 * 100.0;
+        let improvement =
+            (current.precision_at_5 - previous.precision_at_5) / previous.precision_at_5 * 100.0;
         if improvement > 0.0 {
             println!("\n  🎯 Precision@5 improved by {:.1}%", improvement);
         } else if improvement < 0.0 {
@@ -363,12 +429,18 @@ impl SemanticBenchmarkCommand {
             name: "validate_email_format".to_string(),
             qualified_name: "validators.email.validate_email_format".to_string(),
             file_path: PathBuf::from("validators/email.py"),
-            span: Span { start_byte: 0, end_byte: 200, start_line: 1, end_line: 10 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 200,
+                start_line: 1,
+                end_line: 10,
+            },
             source_code: r#"def validate_email_format(s: str) -> bool:
     import re
     pattern = r'^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$'
-    return bool(re.match(pattern, s))"#.to_string(),
-            docstring: None,  // No docstring - relies only on code
+    return bool(re.match(pattern, s))"#
+                .to_string(),
+            docstring: None, // No docstring - relies only on code
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
             comments: None,
@@ -386,9 +458,15 @@ impl SemanticBenchmarkCommand {
             name: "format_email_address".to_string(),
             qualified_name: "utils.email.format_email_address".to_string(),
             file_path: PathBuf::from("utils/email.py"),
-            span: Span { start_byte: 0, end_byte: 150, start_line: 1, end_line: 5 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 150,
+                start_line: 1,
+                end_line: 5,
+            },
             source_code: r#"def format_email_address(name: str, domain: str) -> str:
-    return f"{name}@{domain}""#.to_string(),
+    return f"{name}@{domain}""#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -407,10 +485,16 @@ impl SemanticBenchmarkCommand {
             name: "send_email".to_string(),
             qualified_name: "services.mail.send_email".to_string(),
             file_path: PathBuf::from("services/mail.py"),
-            span: Span { start_byte: 0, end_byte: 250, start_line: 1, end_line: 10 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 250,
+                start_line: 1,
+                end_line: 10,
+            },
             source_code: r#"async def send_email(to: str, subject: str, body: str):
     smtp = await aiosmtplib.connect()
-    await smtp.send_message(msg)"#.to_string(),
+    await smtp.send_message(msg)"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -422,17 +506,24 @@ impl SemanticBenchmarkCommand {
         nodes.push(CodeNode {
             id: uuid::Uuid::new_v4(),
             kind: NodeKind::Function {
-                signature: "def render_email_template(template_name: str, context: dict) -> str".to_string(),
+                signature: "def render_email_template(template_name: str, context: dict) -> str"
+                    .to_string(),
                 is_async: false,
                 decorators: vec![],
             },
             name: "render_email_template".to_string(),
             qualified_name: "templates.email.render_email_template".to_string(),
             file_path: PathBuf::from("templates/email.py"),
-            span: Span { start_byte: 0, end_byte: 200, start_line: 1, end_line: 8 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 200,
+                start_line: 1,
+                end_line: 8,
+            },
             source_code: r#"def render_email_template(template_name: str, context: dict) -> str:
     template = jinja_env.get_template(template_name)
-    return template.render(**context)"#.to_string(),
+    return template.render(**context)"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -450,12 +541,18 @@ impl SemanticBenchmarkCommand {
             name: "EmailConfig".to_string(),
             qualified_name: "config.email.EmailConfig".to_string(),
             file_path: PathBuf::from("config/email.py"),
-            span: Span { start_byte: 0, end_byte: 300, start_line: 1, end_line: 12 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 300,
+                start_line: 1,
+                end_line: 12,
+            },
             source_code: r#"class EmailConfig(BaseSettings):
     smtp_host: str
     smtp_port: int = 587
     smtp_user: str
-    smtp_password: str"#.to_string(),
+    smtp_password: str"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -513,11 +610,17 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             name: "ValidationError".to_string(),
             qualified_name: "exceptions.ValidationError".to_string(),
             file_path: PathBuf::from("exceptions.py"),
-            span: Span { start_byte: 0, end_byte: 150, start_line: 1, end_line: 6 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 150,
+                start_line: 1,
+                end_line: 6,
+            },
             source_code: r#"class ValidationError(Exception):
     def __init__(self, field: str, message: str):
         self.field = field
-        super().__init__(message)"#.to_string(),
+        super().__init__(message)"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -536,9 +639,15 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             name: "log_exception".to_string(),
             qualified_name: "utils.logging.log_exception".to_string(),
             file_path: PathBuf::from("utils/logging.py"),
-            span: Span { start_byte: 0, end_byte: 200, start_line: 1, end_line: 8 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 200,
+                start_line: 1,
+                end_line: 8,
+            },
             source_code: r#"def log_exception(exc: Exception, context: dict):
-    logger.exception(f"Error: {exc}", extra=context)"#.to_string(),
+    logger.exception(f"Error: {exc}", extra=context)"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -550,16 +659,23 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
         nodes.push(CodeNode {
             id: uuid::Uuid::new_v4(),
             kind: NodeKind::Function {
-                signature: "def format_error_response(status: int, message: str) -> dict".to_string(),
+                signature: "def format_error_response(status: int, message: str) -> dict"
+                    .to_string(),
                 is_async: false,
                 decorators: vec![],
             },
             name: "format_error_response".to_string(),
             qualified_name: "api.responses.format_error_response".to_string(),
             file_path: PathBuf::from("api/responses.py"),
-            span: Span { start_byte: 0, end_byte: 180, start_line: 1, end_line: 6 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 180,
+                start_line: 1,
+                end_line: 6,
+            },
             source_code: r#"def format_error_response(status: int, message: str) -> dict:
-    return {"status": status, "error": message}"#.to_string(),
+    return {"status": status, "error": message}"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -595,7 +711,12 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             name: "ttl_cache".to_string(),
             qualified_name: "utils.cache.ttl_cache".to_string(),
             file_path: PathBuf::from("utils/cache.py"),
-            span: Span { start_byte: 0, end_byte: 400, start_line: 1, end_line: 20 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 400,
+                start_line: 1,
+                end_line: 20,
+            },
             source_code: r#"def ttl_cache(max_age: int = 300):
     def decorator(func):
         _cache = {}
@@ -609,7 +730,8 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             _cache[key] = (result, time.time())
             return result
         return wrapper
-    return decorator"#.to_string(),
+    return decorator"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -628,10 +750,16 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             name: "clear_all_caches".to_string(),
             qualified_name: "utils.cache.clear_all_caches".to_string(),
             file_path: PathBuf::from("utils/cache.py"),
-            span: Span { start_byte: 500, end_byte: 600, start_line: 25, end_line: 30 },
+            span: Span {
+                start_byte: 500,
+                end_byte: 600,
+                start_line: 25,
+                end_line: 30,
+            },
             source_code: r#"def clear_all_caches():
     for cache in _registered_caches:
-        cache.clear()"#.to_string(),
+        cache.clear()"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -650,9 +778,15 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             name: "get_cache_stats".to_string(),
             qualified_name: "utils.cache.get_cache_stats".to_string(),
             file_path: PathBuf::from("utils/cache.py"),
-            span: Span { start_byte: 600, end_byte: 750, start_line: 32, end_line: 40 },
+            span: Span {
+                start_byte: 600,
+                end_byte: 750,
+                start_line: 32,
+                end_line: 40,
+            },
             source_code: r#"def get_cache_stats() -> dict:
-    return {"hits": _hits, "misses": _misses, "size": len(_cache)}"#.to_string(),
+    return {"hits": _hits, "misses": _misses, "size": len(_cache)}"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -671,9 +805,15 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             name: "get_redis_connection".to_string(),
             qualified_name: "db.redis.get_redis_connection".to_string(),
             file_path: PathBuf::from("db/redis.py"),
-            span: Span { start_byte: 0, end_byte: 200, start_line: 1, end_line: 8 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 200,
+                start_line: 1,
+                end_line: 8,
+            },
             source_code: r#"async def get_redis_connection() -> Redis:
-    return await aioredis.from_url(settings.redis_url)"#.to_string(),
+    return await aioredis.from_url(settings.redis_url)"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -709,7 +849,12 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             name: "decode_jwt".to_string(),
             qualified_name: "auth.tokens.decode_jwt".to_string(),
             file_path: PathBuf::from("auth/tokens.py"),
-            span: Span { start_byte: 0, end_byte: 350, start_line: 1, end_line: 15 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 350,
+                start_line: 1,
+                end_line: 15,
+            },
             source_code: r#"def decode_jwt(token: str) -> dict:
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
@@ -717,7 +862,8 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             raise TokenExpiredError()
         return payload
     except jwt.InvalidTokenError:
-        raise InvalidTokenError()"#.to_string(),
+        raise InvalidTokenError()"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -729,17 +875,24 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
         nodes.push(CodeNode {
             id: uuid::Uuid::new_v4(),
             kind: NodeKind::Function {
-                signature: "def create_access_token(user_id: int, expires_in: int = 3600) -> str".to_string(),
+                signature: "def create_access_token(user_id: int, expires_in: int = 3600) -> str"
+                    .to_string(),
                 is_async: false,
                 decorators: vec![],
             },
             name: "create_access_token".to_string(),
             qualified_name: "auth.tokens.create_access_token".to_string(),
             file_path: PathBuf::from("auth/tokens.py"),
-            span: Span { start_byte: 400, end_byte: 600, start_line: 20, end_line: 30 },
+            span: Span {
+                start_byte: 400,
+                end_byte: 600,
+                start_line: 20,
+                end_line: 30,
+            },
             source_code: r#"def create_access_token(user_id: int, expires_in: int = 3600) -> str:
     payload = {"sub": user_id, "exp": time.time() + expires_in}
-    return jwt.encode(payload, SECRET_KEY, algorithm="HS256")"#.to_string(),
+    return jwt.encode(payload, SECRET_KEY, algorithm="HS256")"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -758,9 +911,15 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             name: "hash_password".to_string(),
             qualified_name: "auth.password.hash_password".to_string(),
             file_path: PathBuf::from("auth/password.py"),
-            span: Span { start_byte: 0, end_byte: 150, start_line: 1, end_line: 5 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 150,
+                start_line: 1,
+                end_line: 5,
+            },
             source_code: r#"def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode(), bcrypt.gensalt())"#.to_string(),
+    return bcrypt.hashpw(password.encode(), bcrypt.gensalt())"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -772,19 +931,26 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
         nodes.push(CodeNode {
             id: uuid::Uuid::new_v4(),
             kind: NodeKind::Function {
-                signature: "async def authenticate_user(username: str, password: str) -> User".to_string(),
+                signature: "async def authenticate_user(username: str, password: str) -> User"
+                    .to_string(),
                 is_async: true,
                 decorators: vec![],
             },
             name: "authenticate_user".to_string(),
             qualified_name: "auth.service.authenticate_user".to_string(),
             file_path: PathBuf::from("auth/service.py"),
-            span: Span { start_byte: 0, end_byte: 300, start_line: 1, end_line: 12 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 300,
+                start_line: 1,
+                end_line: 12,
+            },
             source_code: r#"async def authenticate_user(username: str, password: str) -> User:
     user = await db.get_user_by_username(username)
     if not user or not verify_password(password, user.hashed_password):
         raise InvalidCredentialsError()
-    return user"#.to_string(),
+    return user"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -813,14 +979,20 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
         nodes.push(CodeNode {
             id: db_session_id,
             kind: NodeKind::Function {
-                signature: "async def get_session() -> AsyncGenerator[AsyncSession, None]".to_string(),
+                signature: "async def get_session() -> AsyncGenerator[AsyncSession, None]"
+                    .to_string(),
                 is_async: true,
                 decorators: vec![],
             },
             name: "get_session".to_string(),
             qualified_name: "db.session.get_session".to_string(),
             file_path: PathBuf::from("db/session.py"),
-            span: Span { start_byte: 0, end_byte: 300, start_line: 1, end_line: 12 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 300,
+                start_line: 1,
+                end_line: 12,
+            },
             source_code: r#"async def get_session() -> AsyncGenerator[AsyncSession, None]:
     async with async_session() as session:
         try:
@@ -828,7 +1000,8 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             await session.commit()
         except Exception:
             await session.rollback()
-            raise"#.to_string(),
+            raise"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -847,9 +1020,15 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             name: "create_engine".to_string(),
             qualified_name: "db.engine.create_engine".to_string(),
             file_path: PathBuf::from("db/engine.py"),
-            span: Span { start_byte: 0, end_byte: 200, start_line: 1, end_line: 8 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 200,
+                start_line: 1,
+                end_line: 8,
+            },
             source_code: r#"def create_engine(url: str) -> Engine:
-    return sqlalchemy.create_engine(url, pool_size=10)"#.to_string(),
+    return sqlalchemy.create_engine(url, pool_size=10)"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -861,18 +1040,25 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
         nodes.push(CodeNode {
             id: uuid::Uuid::new_v4(),
             kind: NodeKind::Function {
-                signature: "async def execute_raw_query(sql: str, params: dict) -> list".to_string(),
+                signature: "async def execute_raw_query(sql: str, params: dict) -> list"
+                    .to_string(),
                 is_async: true,
                 decorators: vec![],
             },
             name: "execute_raw_query".to_string(),
             qualified_name: "db.utils.execute_raw_query".to_string(),
             file_path: PathBuf::from("db/utils.py"),
-            span: Span { start_byte: 0, end_byte: 250, start_line: 1, end_line: 10 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 250,
+                start_line: 1,
+                end_line: 10,
+            },
             source_code: r#"async def execute_raw_query(sql: str, params: dict) -> list:
     async with engine.connect() as conn:
         result = await conn.execute(text(sql), params)
-        return result.fetchall()"#.to_string(),
+        return result.fetchall()"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -901,21 +1087,30 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
         nodes.push(CodeNode {
             id: batch_processor_id,
             kind: NodeKind::Function {
-                signature: "async def run_in_batches(items: List[T], batch_size: int, fn: Callable)".to_string(),
+                signature:
+                    "async def run_in_batches(items: List[T], batch_size: int, fn: Callable)"
+                        .to_string(),
                 is_async: true,
                 decorators: vec![],
             },
             name: "run_in_batches".to_string(),
             qualified_name: "utils.async_utils.run_in_batches".to_string(),
             file_path: PathBuf::from("utils/async_utils.py"),
-            span: Span { start_byte: 0, end_byte: 350, start_line: 1, end_line: 15 },
-            source_code: r#"async def run_in_batches(items: List[T], batch_size: int, fn: Callable):
+            span: Span {
+                start_byte: 0,
+                end_byte: 350,
+                start_line: 1,
+                end_line: 15,
+            },
+            source_code:
+                r#"async def run_in_batches(items: List[T], batch_size: int, fn: Callable):
     results = []
     for i in range(0, len(items), batch_size):
         batch = items[i:i + batch_size]
         batch_results = await asyncio.gather(*[fn(item) for item in batch])
         results.extend(batch_results)
-    return results"#.to_string(),
+    return results"#
+                    .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -934,11 +1129,17 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             name: "process_item".to_string(),
             qualified_name: "processors.item.process_item".to_string(),
             file_path: PathBuf::from("processors/item.py"),
-            span: Span { start_byte: 0, end_byte: 200, start_line: 1, end_line: 8 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 200,
+                start_line: 1,
+                end_line: 8,
+            },
             source_code: r#"async def process_item(item: dict) -> dict:
     transformed = transform(item)
     validated = validate(transformed)
-    return validated"#.to_string(),
+    return validated"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -957,9 +1158,15 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             name: "serialize_batch".to_string(),
             qualified_name: "utils.serialization.serialize_batch".to_string(),
             file_path: PathBuf::from("utils/serialization.py"),
-            span: Span { start_byte: 0, end_byte: 180, start_line: 1, end_line: 6 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 180,
+                start_line: 1,
+                end_line: 6,
+            },
             source_code: r#"def serialize_batch(items: List[dict]) -> bytes:
-    return msgpack.packb(items)"#.to_string(),
+    return msgpack.packb(items)"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -988,14 +1195,20 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
         nodes.push(CodeNode {
             id: retry_id,
             kind: NodeKind::Function {
-                signature: "def with_retry(max_attempts: int = 3, backoff_factor: float = 2.0)".to_string(),
+                signature: "def with_retry(max_attempts: int = 3, backoff_factor: float = 2.0)"
+                    .to_string(),
                 is_async: false,
                 decorators: vec![],
             },
             name: "with_retry".to_string(),
             qualified_name: "utils.resilience.with_retry".to_string(),
             file_path: PathBuf::from("utils/resilience.py"),
-            span: Span { start_byte: 0, end_byte: 450, start_line: 1, end_line: 20 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 450,
+                start_line: 1,
+                end_line: 20,
+            },
             source_code: r#"def with_retry(max_attempts: int = 3, backoff_factor: float = 2.0):
     def decorator(func):
         def wrapper(*args, **kwargs):
@@ -1009,7 +1222,8 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
                     time.sleep(delay)
                     delay *= backoff_factor
         return wrapper
-    return decorator"#.to_string(),
+    return decorator"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -1028,12 +1242,18 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             name: "retry_once".to_string(),
             qualified_name: "utils.helpers.retry_once".to_string(),
             file_path: PathBuf::from("utils/helpers.py"),
-            span: Span { start_byte: 0, end_byte: 150, start_line: 1, end_line: 7 },
+            span: Span {
+                start_byte: 0,
+                end_byte: 150,
+                start_line: 1,
+                end_line: 7,
+            },
             source_code: r#"def retry_once(func: Callable):
     try:
         return func()
     except Exception:
-        return func()"#.to_string(),
+        return func()"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),
@@ -1051,7 +1271,12 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             name: "CircuitBreaker".to_string(),
             qualified_name: "utils.resilience.CircuitBreaker".to_string(),
             file_path: PathBuf::from("utils/resilience.py"),
-            span: Span { start_byte: 500, end_byte: 800, start_line: 25, end_line: 45 },
+            span: Span {
+                start_byte: 500,
+                end_byte: 800,
+                start_line: 25,
+                end_line: 45,
+            },
             source_code: r#"class CircuitBreaker:
     def __init__(self, failure_threshold: int = 5):
         self.failures = 0
@@ -1060,7 +1285,8 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
 
     def call(self, func):
         if self.state == "open":
-            raise CircuitOpenError()"#.to_string(),
+            raise CircuitOpenError()"#
+                .to_string(),
             docstring: None,
             parsed_docstring: None,
             file_hash: "abc123".to_string(),

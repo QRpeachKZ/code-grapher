@@ -2,8 +2,8 @@ use anyhow::Result;
 use chrono::Utc;
 use clap::Args;
 use code_grapher_core::{
-    CodeNode, GraphStore, IntegrationLink, IntegrationRole, LLMConfig, ProjectInfo,
-    ProjectRegistry, TextStore, VectorBackend, VectorStore,
+    CodeNode, GraphStore, IntegrationLink, IntegrationRole, ProjectInfo, ProjectRegistry,
+    TextStore, VectorBackend, VectorStore,
 };
 use code_grapher_embedder::{create_embedder, EmbeddingModel};
 use code_grapher_llm::create_generator;
@@ -464,7 +464,9 @@ impl IndexCommand {
             .map(|n| {
                 n.chunks
                     .iter()
-                    .filter(|c| c.llm_description.is_none() && c.content.len() >= config.min_chunk_size)
+                    .filter(|c| {
+                        c.llm_description.is_none() && c.content.len() >= config.min_chunk_size
+                    })
                     .count()
             })
             .sum();
@@ -474,7 +476,10 @@ impl IndexCommand {
             return Ok(nodes);
         }
 
-        println!("   Generating LLM descriptions for {} chunks...", total_chunks);
+        println!(
+            "   Generating LLM descriptions for {} chunks...",
+            total_chunks
+        );
         let pb = self.create_progress_bar(total_chunks as u64, "LLM");
 
         let mut generated_count = 0;

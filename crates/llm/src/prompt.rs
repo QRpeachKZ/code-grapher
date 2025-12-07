@@ -111,6 +111,7 @@ mod tests {
             kind: ChunkType::Definition,
             parent_id: uuid::Uuid::new_v4(),
             llm_description: None,
+            context: None,
         }
     }
 

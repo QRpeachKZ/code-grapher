@@ -3,7 +3,10 @@ mod parser_factory;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use commands::{BenchmarkCommand, IndexCommand, MigrateCommand, ProjectsCommand, QueryCommand, SemanticBenchmarkCommand, ServeCommand};
+use commands::{
+    BenchmarkCommand, IndexCommand, MigrateCommand, ProjectsCommand, QueryCommand,
+    SemanticBenchmarkCommand, ServeCommand,
+};
 use tracing_subscriber::{fmt, EnvFilter};
 
 #[derive(Parser)]
