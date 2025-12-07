@@ -299,6 +299,10 @@ pub struct CodeGrapherConfig {
     /// Storage configuration
     #[serde(default)]
     pub storage: StorageConfig,
+
+    /// LLM configuration for description generation
+    #[serde(default)]
+    pub llm: LLMConfig,
 }
 
 impl CodeGrapherConfig {
@@ -390,6 +394,187 @@ fn default_exclude_patterns() -> Vec<String> {
         "__pycache__/**".to_string(),
         "*.min.js".to_string(),
     ]
+}
+
+/// LLM provider for description generation
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum LLMProvider {
+    /// Anthropic Claude API
+    #[default]
+    Anthropic,
+    /// OpenAI API
+    OpenAI,
+    /// Ollama local LLM server
+    Ollama,
+    /// Local LLM (llama.cpp server)
+    Local,
+}
+
+impl fmt::Display for LLMProvider {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LLMProvider::Anthropic => write!(f, "anthropic"),
+            LLMProvider::OpenAI => write!(f, "openai"),
+            LLMProvider::Ollama => write!(f, "ollama"),
+            LLMProvider::Local => write!(f, "local"),
+        }
+    }
+}
+
+impl FromStr for LLMProvider {
+    type Err = String;
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s.to_lowercase().as_str() {
+            "anthropic" | "claude" => Ok(LLMProvider::Anthropic),
+            "openai" | "gpt" => Ok(LLMProvider::OpenAI),
+            "ollama" | "qwen" => Ok(LLMProvider::Ollama),
+            "local" | "llama" => Ok(LLMProvider::Local),
+            _ => Err(format!(
+                "Unknown LLM provider '{}'. Valid options: anthropic, openai, ollama, local",
+                s
+            )),
+        }
+    }
+}
+
+/// LLM configuration for description generation
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LLMConfig {
+    /// Enable LLM description generation during indexing
+    #[serde(default)]
+    pub enabled: bool,
+
+    /// LLM provider to use
+    #[serde(default)]
+    pub provider: LLMProvider,
+
+    /// Model name (e.g., "claude-3-haiku-20240307", "gpt-4o-mini")
+    #[serde(default = "default_llm_model")]
+    pub model: String,
+
+    /// API endpoint URL (for local LLMs)
+    #[serde(default)]
+    pub endpoint: Option<String>,
+
+    /// API key (read from environment variable if not set)
+    /// For Anthropic: ANTHROPIC_API_KEY
+    /// For OpenAI: OPENAI_API_KEY
+    #[serde(skip)]
+    pub api_key: Option<String>,
+
+    /// Maximum tokens for generated description
+    #[serde(default = "default_llm_max_tokens")]
+    pub max_tokens: usize,
+
+    /// Temperature for generation (0.0-1.0)
+    #[serde(default = "default_llm_temperature")]
+    pub temperature: f32,
+
+    /// Batch size for API calls
+    #[serde(default = "default_llm_batch_size")]
+    pub batch_size: usize,
+
+    /// Rate limit (requests per minute)
+    #[serde(default = "default_llm_rate_limit")]
+    pub rate_limit_rpm: usize,
+
+    /// Skip generation for chunks smaller than this (characters)
+    #[serde(default = "default_min_chunk_size")]
+    pub min_chunk_size: usize,
+}
+
+impl Default for LLMConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            provider: LLMProvider::default(),
+            model: default_llm_model(),
+            endpoint: None,
+            api_key: None,
+            max_tokens: default_llm_max_tokens(),
+            temperature: default_llm_temperature(),
+            batch_size: default_llm_batch_size(),
+            rate_limit_rpm: default_llm_rate_limit(),
+            min_chunk_size: default_min_chunk_size(),
+        }
+    }
+}
+
+impl LLMConfig {
+    /// Get API key from config or environment
+    pub fn get_api_key(&self) -> Option<String> {
+        // First check if set directly in config
+        if let Some(ref key) = self.api_key {
+            return Some(key.clone());
+        }
+
+        // Then check environment variable based on provider
+        let env_var = match self.provider {
+            LLMProvider::Anthropic => "ANTHROPIC_API_KEY",
+            LLMProvider::OpenAI => "OPENAI_API_KEY",
+            LLMProvider::Ollama => return None, // Ollama doesn't need API key
+            LLMProvider::Local => return None,  // Local doesn't need API key
+        };
+
+        std::env::var(env_var).ok()
+    }
+
+    /// Check if the configuration is valid for use
+    pub fn is_valid(&self) -> bool {
+        if !self.enabled {
+            return false;
+        }
+
+        match self.provider {
+            LLMProvider::Ollama | LLMProvider::Local => {
+                // Local providers need endpoint
+                self.endpoint.is_some()
+            }
+            _ => {
+                // Remote providers need API key
+                self.get_api_key().is_some()
+            }
+        }
+    }
+
+    /// Get default endpoint for provider
+    pub fn default_endpoint(&self) -> Option<String> {
+        match self.provider {
+            LLMProvider::Ollama => Some("http://localhost:11434".to_string()),
+            _ => None,
+        }
+    }
+
+    /// Get effective endpoint (configured or default)
+    pub fn effective_endpoint(&self) -> Option<String> {
+        self.endpoint.clone().or_else(|| self.default_endpoint())
+    }
+}
+
+fn default_llm_model() -> String {
+    "claude-3-haiku-20240307".to_string()
+}
+
+fn default_llm_max_tokens() -> usize {
+    150
+}
+
+fn default_llm_temperature() -> f32 {
+    0.3
+}
+
+fn default_llm_batch_size() -> usize {
+    10
+}
+
+fn default_llm_rate_limit() -> usize {
+    60 // 60 requests per minute (conservative)
+}
+
+fn default_min_chunk_size() -> usize {
+    50 // Skip very small chunks
 }
 
 #[cfg(test)]

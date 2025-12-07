@@ -122,7 +122,7 @@ pub struct CodeNode {
 }
 
 impl CodeNode {
-    /// Create embedding text from node (combines name, signature, docstring)
+    /// Create embedding text from node (combines name, signature, docstring, and LLM descriptions)
     pub fn to_embedding_text(&self) -> String {
         let mut parts = vec![self.qualified_name.clone()];
 
@@ -138,6 +138,16 @@ impl CodeNode {
                 parts.push(format!("inherits from {}", bases.join(", ")));
             }
             _ => {}
+        }
+
+        // Include LLM-generated descriptions from chunks if available
+        // This bridges the semantic gap between code and natural language queries
+        for chunk in &self.chunks {
+            if let Some(ref desc) = chunk.llm_description {
+                if !desc.is_empty() {
+                    parts.push(desc.clone());
+                }
+            }
         }
 
         parts.join("\n")

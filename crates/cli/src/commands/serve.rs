@@ -104,6 +104,7 @@ impl ServeCommand {
                 qdrant_url: "http://localhost:6334".to_string(),
                 debug: false,
                 verbose: false,
+                llm: false,
             };
             index_cmd.execute().await?;
 

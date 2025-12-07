@@ -2,10 +2,11 @@ use anyhow::Result;
 use chrono::Utc;
 use clap::Args;
 use code_grapher_core::{
-    GraphStore, IntegrationLink, IntegrationRole, ProjectInfo, ProjectRegistry, TextStore,
-    VectorBackend, VectorStore,
+    CodeNode, GraphStore, IntegrationLink, IntegrationRole, LLMConfig, ProjectInfo,
+    ProjectRegistry, TextStore, VectorBackend, VectorStore,
 };
 use code_grapher_embedder::{create_embedder, EmbeddingModel};
+use code_grapher_llm::create_generator;
 use code_grapher_parser::{FastApiDetector, HttpxDetector, IntegrationMatcher, PydanticExtractor};
 use code_grapher_storage::{
     save_graph, IntegrationStore, LanceDbVectorStore, PetGraphStore, QdrantVectorStore,
@@ -57,6 +58,12 @@ pub struct IndexCommand {
     /// Verbose output (deprecated, use --debug)
     #[arg(short, long)]
     pub verbose: bool,
+
+    /// Enable LLM-generated semantic descriptions for code chunks.
+    /// Requires ANTHROPIC_API_KEY environment variable.
+    /// This improves search quality for natural language queries.
+    #[arg(long)]
+    pub llm: bool,
 }
 
 impl IndexCommand {
@@ -292,6 +299,11 @@ impl IndexCommand {
             all_edges.len()
         ));
 
+        // Generate LLM descriptions for chunks (if enabled)
+        if self.llm {
+            all_nodes = self.generate_llm_descriptions(all_nodes).await?;
+        }
+
         // Generate embeddings
         let pb = self.create_progress_bar(all_nodes.len() as u64, "Embedding");
         let texts: Vec<String> = all_nodes.iter().map(|n| n.to_embedding_text()).collect();
@@ -386,6 +398,132 @@ impl IndexCommand {
             // Also print to stderr for visibility when RUST_LOG not set
             eprintln!("  [debug] {}", msg);
         }
+    }
+
+    /// Generate LLM descriptions for code chunks.
+    ///
+    /// This enriches the embedding text with semantic descriptions
+    /// that bridge the gap between code syntax and natural language queries.
+    async fn generate_llm_descriptions(&self, mut nodes: Vec<CodeNode>) -> Result<Vec<CodeNode>> {
+        use code_grapher_core::{CodeGrapherConfig, LLMProvider};
+
+        // Load LLM config from global config file
+        let global_config = CodeGrapherConfig::load(Some(&self.project));
+        let mut config = global_config.llm;
+        config.enabled = true;
+
+        // Check if configuration is valid for the selected provider
+        let is_valid = match config.provider {
+            LLMProvider::Ollama => {
+                // Ollama doesn't need API key, just endpoint
+                config.effective_endpoint().is_some()
+            }
+            LLMProvider::Local => {
+                // Local needs endpoint
+                config.endpoint.is_some()
+            }
+            _ => {
+                // Remote providers need API key
+                config.get_api_key().is_some()
+            }
+        };
+
+        if !is_valid {
+            let hint = match config.provider {
+                LLMProvider::Anthropic => "Set ANTHROPIC_API_KEY environment variable.",
+                LLMProvider::OpenAI => "Set OPENAI_API_KEY environment variable.",
+                LLMProvider::Ollama => "Ensure Ollama is running at the configured endpoint.",
+                LLMProvider::Local => "Set endpoint in config.",
+            };
+            eprintln!(
+                "⚠️  LLM provider '{}' not configured. Skipping LLM description generation.",
+                config.provider
+            );
+            eprintln!("   {}", hint);
+            return Ok(nodes);
+        }
+
+        println!(
+            "   Using LLM provider: {} (model: {})",
+            config.provider, config.model
+        );
+
+        // Create generator
+        let generator = match create_generator(&config).await {
+            Ok(g) => g,
+            Err(e) => {
+                warn!("Failed to create LLM generator: {}", e);
+                eprintln!("⚠️  Failed to create LLM generator: {}", e);
+                return Ok(nodes);
+            }
+        };
+
+        // Count total chunks that need descriptions
+        let total_chunks: usize = nodes
+            .iter()
+            .map(|n| {
+                n.chunks
+                    .iter()
+                    .filter(|c| c.llm_description.is_none() && c.content.len() >= config.min_chunk_size)
+                    .count()
+            })
+            .sum();
+
+        if total_chunks == 0 {
+            self.debug_log("No chunks need LLM descriptions");
+            return Ok(nodes);
+        }
+
+        println!("   Generating LLM descriptions for {} chunks...", total_chunks);
+        let pb = self.create_progress_bar(total_chunks as u64, "LLM");
+
+        let mut generated_count = 0;
+        let mut error_count = 0;
+
+        for node in &mut nodes {
+            for chunk in &mut node.chunks {
+                // Skip if already has description or too small
+                if chunk.llm_description.is_some() || chunk.content.len() < config.min_chunk_size {
+                    continue;
+                }
+
+                // Generate context from node info
+                let context = format!(
+                    "{} {} in {}",
+                    node.kind.as_str(),
+                    node.name,
+                    node.file_path.display()
+                );
+
+                match generator.generate(chunk, Some(&context)).await {
+                    Ok(desc) => {
+                        if !desc.is_empty() {
+                            chunk.llm_description = Some(desc);
+                            generated_count += 1;
+                        }
+                    }
+                    Err(e) => {
+                        self.debug_log(&format!("LLM error for {}: {}", node.name, e));
+                        error_count += 1;
+                    }
+                }
+
+                pb.inc(1);
+            }
+        }
+
+        pb.finish_and_clear();
+
+        if error_count > 0 {
+            eprintln!(
+                "   Generated {} descriptions ({} errors)",
+                generated_count, error_count
+            );
+        } else {
+            println!("   Generated {} semantic descriptions", generated_count);
+        }
+
+        Ok(nodes)
     }
 
     /// Create a spinner for indeterminate progress

@@ -33,6 +33,7 @@ impl PythonChunker {
             span,
             kind,
             parent_id,
+            llm_description: None,
         }
     }
 
@@ -166,6 +167,7 @@ impl Chunker for PythonChunker {
                 },
                 kind: ChunkType::Definition,
                 parent_id,
+                llm_description: None,
             });
 
             // 2. Process body
@@ -177,6 +179,7 @@ impl Chunker for PythonChunker {
                 span: self.node_span(node, node),
                 kind: ChunkType::Definition,
                 parent_id,
+                llm_description: None,
             });
         }
 
