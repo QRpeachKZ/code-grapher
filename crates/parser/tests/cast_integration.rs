@@ -214,9 +214,9 @@ g = 10
     );
 
     // At least one chunk should have multiple node kinds (merged) or be MergedSiblings
-    let has_merged = chunks.iter().any(|c| {
-        c.kind.as_str() == "merged_siblings" || c.node_kinds.len() > 1
-    });
+    let has_merged = chunks
+        .iter()
+        .any(|c| c.kind.as_str() == "merged_siblings" || c.node_kinds.len() > 1);
 
     assert!(
         has_merged,

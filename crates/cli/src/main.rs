@@ -118,6 +118,7 @@ async fn main() -> Result<()> {
                 transport: "stdio".to_string(),
                 port: 3000,
                 model: "bge-small".to_string(),
+                legacy: false,
             };
             serve_cmd.execute().await
         }
