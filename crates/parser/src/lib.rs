@@ -1,3 +1,4 @@
+pub mod cast;
 pub mod chunker;
 pub mod comments;
 pub mod context_extractor;
@@ -11,6 +12,7 @@ pub mod pydantic_extractor;
 pub mod python;
 pub mod rust;
 
+pub use cast::{AstChunk, AstChunkKind, CAstChunker, CAstConfig, Language};
 pub use chunker::{Chunker, ChunkingContext};
 pub use comments::{PythonCommentParser, RustCommentParser};
 pub use context_extractor::ContextExtractor;

@@ -854,10 +854,21 @@ Example:
                         if !obj.is_empty() {
                             output.push_str("  Parameters:\n");
                             for (key, val) in obj {
-                                let type_str = val.get("type").and_then(|t| t.as_str()).unwrap_or("any");
-                                let desc_str = val.get("description").and_then(|d| d.as_str()).unwrap_or("");
-                                output.push_str(&format!("    - {}: {} {}\n", key, type_str,
-                                    if desc_str.is_empty() { String::new() } else { format!("({})", desc_str) }
+                                let type_str =
+                                    val.get("type").and_then(|t| t.as_str()).unwrap_or("any");
+                                let desc_str = val
+                                    .get("description")
+                                    .and_then(|d| d.as_str())
+                                    .unwrap_or("");
+                                output.push_str(&format!(
+                                    "    - {}: {} {}\n",
+                                    key,
+                                    type_str,
+                                    if desc_str.is_empty() {
+                                        String::new()
+                                    } else {
+                                        format!("({})", desc_str)
+                                    }
                                 ));
                             }
                         }

@@ -451,7 +451,14 @@ Shows:
                 },
                 "required": ["symbol"]
             }),
-            vec!["impact", "risk", "refactor", "change", "breaking", "dependencies"],
+            vec![
+                "impact",
+                "risk",
+                "refactor",
+                "change",
+                "breaking",
+                "dependencies",
+            ],
         ));
 
         self.register(ToolMetadata::new(
@@ -467,7 +474,14 @@ Shows:
                 },
                 "required": ["path"]
             }),
-            vec!["file", "structure", "outline", "symbols", "classes", "functions"],
+            vec![
+                "file",
+                "structure",
+                "outline",
+                "symbols",
+                "classes",
+                "functions",
+            ],
         ));
 
         self.register(ToolMetadata::new(
@@ -894,7 +908,10 @@ mod tests {
 
     #[test]
     fn test_category_parsing() {
-        assert_eq!(ToolCategory::from_str("project"), Some(ToolCategory::Project));
+        assert_eq!(
+            ToolCategory::from_str("project"),
+            Some(ToolCategory::Project)
+        );
         assert_eq!(ToolCategory::from_str("SEARCH"), Some(ToolCategory::Search));
         assert_eq!(ToolCategory::from_str("all"), None);
         assert_eq!(ToolCategory::from_str("unknown"), None);
@@ -916,7 +933,11 @@ mod tests {
         let all = registry.get_all();
 
         // Should have at least 17 tools
-        assert!(all.len() >= 17, "Expected at least 17 tools, got {}", all.len());
+        assert!(
+            all.len() >= 17,
+            "Expected at least 17 tools, got {}",
+            all.len()
+        );
 
         // Check critical tools exist
         assert!(registry.get("search_code").is_some());
