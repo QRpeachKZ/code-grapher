@@ -1,3 +1,4 @@
+pub mod crag;
 pub mod fusion;
 pub mod graph_enhanced;
 pub mod hybrid;
@@ -17,3 +18,9 @@ pub use rerank_signals::RerankSignals;
 pub use rerank_strategy::{RerankDecision, RerankStrategy, AUTO_RERANK_THRESHOLD};
 pub use reranker::{CandleReranker, MockReranker, ModelConfig, Reranker};
 pub use semantic::SemanticSearch;
+
+// CRAG (Corrective RAG) exports
+pub use crag::{
+    CragConfig, CragCorrector, CragMetadata, CragResult, CragValidator, CorrectiveAction,
+    QueryRefiner, Retriever as CragRetriever, ValidationMethod, ValidationStatus,
+};
