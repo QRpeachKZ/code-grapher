@@ -9,7 +9,7 @@ use tree_sitter::{Node, Parser as TSParser, Query, QueryCursor, StreamingIterato
 use uuid::Uuid;
 
 mod chunking;
-use crate::chunker::Chunker;
+use crate::chunker::{Chunker, ChunkingContext};
 use chunking::RustChunker;
 
 pub struct RustParser {
@@ -335,17 +335,20 @@ impl RustParser {
     }
 
     /// Extract methods from an impl block.
-    fn extract_impl_methods(
+    #[allow(clippy::too_many_arguments)]
+    fn extract_impl_methods<'a>(
         &self,
-        impl_node: Node,
-        source: &str,
+        impl_node: Node<'a>,
+        source: &'a str,
         file_path: &Path,
         file_hash: &str,
         impl_type_name: &str,
         context: &[String],
+        root_node: Node<'a>,
     ) -> Result<Vec<CodeNode>> {
         let mut methods = Vec::new();
         let chunker = RustChunker::new(2000);
+        let file_path_str = file_path.display().to_string();
 
         // Find the declaration_list (impl body)
         let mut cursor = impl_node.walk();
@@ -376,7 +379,10 @@ impl RustParser {
                                 let source_code =
                                     item.utf8_text(source.as_bytes()).unwrap_or("").to_string();
 
-                                let chunks = chunker.chunk_node(item, source, id, 2000)?;
+                                let chunk_ctx = ChunkingContext::new(source, &file_path_str)
+                                    .with_root(root_node);
+                                let chunks = chunker
+                                    .chunk_node_with_context(item, &chunk_ctx, id, 2000, true)?;
 
                                 methods.push(CodeNode {
                                     id,
@@ -418,17 +424,20 @@ impl RustParser {
     }
 
     /// Extract trait methods (signatures without bodies).
-    fn extract_trait_methods(
+    #[allow(clippy::too_many_arguments)]
+    fn extract_trait_methods<'a>(
         &self,
-        trait_node: Node,
-        source: &str,
+        trait_node: Node<'a>,
+        source: &'a str,
         file_path: &Path,
         file_hash: &str,
         trait_name: &str,
         context: &[String],
+        root_node: Node<'a>,
     ) -> Result<Vec<CodeNode>> {
         let mut methods = Vec::new();
         let chunker = RustChunker::new(2000);
+        let file_path_str = file_path.display().to_string();
 
         // Find the declaration_list (trait body)
         let mut cursor = trait_node.walk();
@@ -460,7 +469,10 @@ impl RustParser {
                                 let source_code =
                                     item.utf8_text(source.as_bytes()).unwrap_or("").to_string();
 
-                                let chunks = chunker.chunk_node(item, source, id, 2000)?;
+                                let chunk_ctx = ChunkingContext::new(source, &file_path_str)
+                                    .with_root(root_node);
+                                let chunks = chunker
+                                    .chunk_node_with_context(item, &chunk_ctx, id, 2000, true)?;
 
                                 methods.push(CodeNode {
                                     id,
@@ -891,9 +903,11 @@ impl Parser for RustParser {
 
         let mut nodes = Vec::new();
         let chunker = RustChunker::new(2000);
+        let root_node = tree.root_node();
+        let file_path_str = file_path.display().to_string();
 
         // Use a worklist with context for tracking parent structs/traits
-        let mut stack: Vec<(Node, Vec<String>)> = vec![(tree.root_node(), vec![])];
+        let mut stack: Vec<(Node, Vec<String>)> = vec![(root_node, vec![])];
 
         while let Some((node, context)) = stack.pop() {
             match node.kind() {
@@ -913,7 +927,10 @@ impl Parser for RustParser {
                         let source_code =
                             node.utf8_text(source.as_bytes()).unwrap_or("").to_string();
 
-                        let chunks = chunker.chunk_node(node, source, id, 2000)?;
+                        let chunk_ctx =
+                            ChunkingContext::new(source, &file_path_str).with_root(root_node);
+                        let chunks =
+                            chunker.chunk_node_with_context(node, &chunk_ctx, id, 2000, true)?;
 
                         nodes.push(CodeNode {
                             id,
@@ -952,7 +969,10 @@ impl Parser for RustParser {
                     let id = Uuid::new_v4();
                     let source_code = node.utf8_text(source.as_bytes()).unwrap_or("").to_string();
 
-                    let chunks = chunker.chunk_node(node, source, id, 2000)?;
+                    let chunk_ctx =
+                        ChunkingContext::new(source, &file_path_str).with_root(root_node);
+                    let chunks =
+                        chunker.chunk_node_with_context(node, &chunk_ctx, id, 2000, true)?;
 
                     nodes.push(CodeNode {
                         id,
@@ -988,7 +1008,10 @@ impl Parser for RustParser {
                     let id = Uuid::new_v4();
                     let source_code = node.utf8_text(source.as_bytes()).unwrap_or("").to_string();
 
-                    let chunks = chunker.chunk_node(node, source, id, 2000)?;
+                    let chunk_ctx =
+                        ChunkingContext::new(source, &file_path_str).with_root(root_node);
+                    let chunks =
+                        chunker.chunk_node_with_context(node, &chunk_ctx, id, 2000, true)?;
 
                     nodes.push(CodeNode {
                         id,
@@ -1024,7 +1047,10 @@ impl Parser for RustParser {
                     let id = Uuid::new_v4();
                     let source_code = node.utf8_text(source.as_bytes()).unwrap_or("").to_string();
 
-                    let chunks = chunker.chunk_node(node, source, id, 2000)?;
+                    let chunk_ctx =
+                        ChunkingContext::new(source, &file_path_str).with_root(root_node);
+                    let chunks =
+                        chunker.chunk_node_with_context(node, &chunk_ctx, id, 2000, true)?;
 
                     nodes.push(CodeNode {
                         id,
@@ -1057,6 +1083,7 @@ impl Parser for RustParser {
                         &file_hash,
                         &trait_name,
                         &context,
+                        root_node,
                     )?;
                     nodes.extend(trait_methods);
 
@@ -1069,7 +1096,7 @@ impl Parser for RustParser {
                     // Don't create a separate node for impl blocks -
                     // just extract methods and link them to the struct/type
                     let impl_methods = self.extract_impl_methods(
-                        node, source, file_path, &file_hash, &impl_type, &context,
+                        node, source, file_path, &file_hash, &impl_type, &context, root_node,
                     )?;
                     nodes.extend(impl_methods);
 
@@ -1087,7 +1114,10 @@ impl Parser for RustParser {
                     let id = Uuid::new_v4();
                     let source_code = node.utf8_text(source.as_bytes()).unwrap_or("").to_string();
 
-                    let chunks = chunker.chunk_node(node, source, id, 2000)?;
+                    let chunk_ctx =
+                        ChunkingContext::new(source, &file_path_str).with_root(root_node);
+                    let chunks =
+                        chunker.chunk_node_with_context(node, &chunk_ctx, id, 2000, true)?;
 
                     nodes.push(CodeNode {
                         id,

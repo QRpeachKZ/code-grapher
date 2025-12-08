@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use std::path::{Path, PathBuf};
 
+use crate::chunking::CodeChunk;
 use crate::entities::*;
 use crate::error::Result;
 
@@ -66,6 +67,31 @@ pub trait TextStore: Send + Sync {
 
     /// Commit pending changes (for Tantivy)
     async fn commit(&self) -> Result<()>;
+}
+
+/// LLM description generator trait for code chunks.
+///
+/// Generates semantic descriptions that bridge the gap between code syntax
+/// and natural language queries, improving vector search quality.
+#[async_trait]
+pub trait DescriptionGenerator: Send + Sync {
+    /// Generate semantic description for a single code chunk.
+    ///
+    /// Returns a concise 1-2 sentence description of what the code does.
+    async fn generate(&self, chunk: &CodeChunk, context: Option<&str>) -> Result<String>;
+
+    /// Batch generate descriptions for multiple chunks.
+    ///
+    /// More efficient than calling generate() multiple times due to
+    /// batched API calls and reduced overhead.
+    async fn generate_batch(
+        &self,
+        chunks: &[&CodeChunk],
+        contexts: &[Option<&str>],
+    ) -> Result<Vec<String>>;
+
+    /// Check if the generator is available and properly configured.
+    async fn health_check(&self) -> bool;
 }
 
 /// Graph store trait for dependency graph operations

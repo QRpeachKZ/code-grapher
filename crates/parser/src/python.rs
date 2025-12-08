@@ -1,4 +1,4 @@
-use crate::chunker::Chunker;
+use crate::chunker::{Chunker, ChunkingContext};
 use crate::docstring::DocstringParser;
 use code_grapher_core::{
     CodeEdge, CodeNode, EdgeKind, MethodKind, NodeId, NodeKind, ParsedDocstring, Parser, Result,
@@ -569,18 +569,21 @@ impl Parser for PythonParser {
         let mut context_stack: Vec<String> = Vec::new();
 
         let chunker = PythonChunker::new(2000); // ~500 tokens
+        let file_path_str = path.display().to_string();
 
         // Recursive function to traverse the tree
         #[allow(clippy::too_many_arguments)]
-        fn traverse(
+        fn traverse<'a>(
             parser: &PythonParser,
             chunker: &PythonChunker,
-            node: Node,
-            source: &str,
+            node: Node<'a>,
+            source: &'a str,
             path: &Path,
+            file_path_str: &'a str,
             file_hash: &str,
             context_stack: &mut Vec<String>,
             nodes: &mut Vec<CodeNode>,
+            root_node: Node<'a>,
         ) {
             match node.kind() {
                 "module" => {
@@ -594,9 +597,11 @@ impl Parser for PythonParser {
                                 cursor.node(),
                                 source,
                                 path,
+                                file_path_str,
                                 file_hash,
                                 context_stack,
                                 nodes,
+                                root_node,
                             );
                             if !cursor.goto_next_sibling() {
                                 break;
@@ -651,8 +656,10 @@ impl Parser for PythonParser {
                         };
 
                         let node_id = Uuid::new_v4();
+                        let chunk_ctx =
+                            ChunkingContext::new(source, file_path_str).with_root(root_node);
                         let chunks = chunker
-                            .chunk_node(node, source, node_id, 2000)
+                            .chunk_node_with_context(node, &chunk_ctx, node_id, 2000, false)
                             .unwrap_or_default();
 
                         nodes.push(CodeNode {
@@ -684,9 +691,11 @@ impl Parser for PythonParser {
                                         body_cursor.node(),
                                         source,
                                         path,
+                                        file_path_str,
                                         file_hash,
                                         context_stack,
                                         nodes,
+                                        root_node,
                                     );
                                     if !body_cursor.goto_next_sibling() {
                                         break;
@@ -768,8 +777,10 @@ impl Parser for PythonParser {
                         };
 
                         let node_id = Uuid::new_v4();
+                        let chunk_ctx =
+                            ChunkingContext::new(source, file_path_str).with_root(root_node);
                         let chunks = chunker
-                            .chunk_node(node, source, node_id, 2000)
+                            .chunk_node_with_context(node, &chunk_ctx, node_id, 2000, false)
                             .unwrap_or_default();
 
                         nodes.push(CodeNode {
@@ -799,9 +810,11 @@ impl Parser for PythonParser {
                                 cursor.node(),
                                 source,
                                 path,
+                                file_path_str,
                                 file_hash,
                                 context_stack,
                                 nodes,
+                                root_node,
                             );
                             if !cursor.goto_next_sibling() {
                                 break;
@@ -818,9 +831,11 @@ impl Parser for PythonParser {
             root,
             content,
             path,
+            &file_path_str,
             &file_hash,
             &mut context_stack,
             &mut nodes,
+            root,
         );
 
         Ok(nodes)

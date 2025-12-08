@@ -7,11 +7,17 @@ use tracing::{error, info};
 
 pub struct StdioServer {
     tool_registry: Arc<ToolRegistry>,
+    /// When false (default), only minimal tools are exposed (list_tools, get_status).
+    /// When true, all tools (17+) are exposed for backward compatibility.
+    legacy_mode: bool,
 }
 
 impl StdioServer {
-    pub fn new(tool_registry: Arc<ToolRegistry>) -> Self {
-        Self { tool_registry }
+    pub fn new(tool_registry: Arc<ToolRegistry>, legacy_mode: bool) -> Self {
+        Self {
+            tool_registry,
+            legacy_mode,
+        }
     }
 
     pub async fn run(&self) -> io::Result<()> {
@@ -94,7 +100,14 @@ impl StdioServer {
     }
 
     fn handle_list_tools(&self, id: Option<Value>) -> JsonRpcResponse {
-        let tools = self.tool_registry.list_tools();
+        let tools = if self.legacy_mode {
+            // Legacy mode: return all tools (17+)
+            self.tool_registry.list_tools()
+        } else {
+            // Default mode: return minimal toolset (list_tools, get_status)
+            self.tool_registry.metadata_registry().get_initial_tools()
+        };
+
         let result = json!({
             "tools": tools
         });

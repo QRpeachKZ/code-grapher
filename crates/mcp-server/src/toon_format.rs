@@ -198,7 +198,9 @@ pub fn search_response_to_toon(
         ]);
     }
 
-    obj.table(table).field("hint", response.hint.clone()).to_toon()
+    obj.table(table)
+        .field("hint", response.hint.clone())
+        .to_toon()
 }
 
 /// Format caller/callee relations as TOON.
@@ -297,7 +299,11 @@ fn shorten_path(path: &str) -> String {
 }
 
 fn format_bool(v: bool) -> &'static str {
-    if v { "✓" } else { "✗" }
+    if v {
+        "✓"
+    } else {
+        "✗"
+    }
 }
 
 fn shorten_kind(kind: &str) -> String {
@@ -348,4 +354,3 @@ mod tests {
         assert!(rendered.contains("  a:1"));
     }
 }
-

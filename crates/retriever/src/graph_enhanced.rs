@@ -1,7 +1,13 @@
+use crate::crag::{
+    CragConfig, CragCorrector, CragMetadata, CragResult, CragValidator, CorrectiveAction,
+    Retriever as CragRetriever, ValidationStatus,
+};
 use code_grapher_core::{
-    Direction, EdgeKind, Embedder, GraphStore, NodeId, Result, RetrievalResult, VectorStore,
+    Direction, EdgeKind, Embedder, GraphStore, NodeId, Result, RetrievalResult, SearchResult,
+    VectorStore,
 };
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 pub struct GraphEnhancedRetriever<'a> {
     embedder: &'a dyn Embedder,
@@ -118,5 +124,159 @@ impl<'a> GraphEnhancedRetriever<'a> {
         results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap());
 
         Ok(results)
+    }
+
+    /// Retrieve with CRAG (Corrective RAG) validation.
+    ///
+    /// CRAG validates relevance of results and applies corrective actions:
+    /// - Filters irrelevant results
+    /// - Refines queries if suggested
+    /// - Expands search with synonyms
+    /// - Retries with larger k if needed
+    ///
+    /// # Arguments
+    /// * `query` - Search query
+    /// * `k` - Number of results to return
+    /// * `crag_config` - Optional CRAG configuration (uses defaults if None)
+    ///
+    /// # Returns
+    /// `CragResult` containing validated results, confidence score, and metadata
+    pub async fn retrieve_with_crag(
+        &self,
+        query: &str,
+        k: usize,
+        crag_config: Option<CragConfig>,
+    ) -> Result<CragResult> {
+        let config = crag_config.unwrap_or_default();
+
+        // If CRAG disabled, return raw results with full confidence
+        if !config.enabled {
+            let retrieval_results = self.retrieve(query, k).await?;
+            let results = retrieval_results
+                .into_iter()
+                .map(|r| SearchResult {
+                    node: r.node,
+                    score: r.score,
+                })
+                .collect();
+
+            return Ok(CragResult {
+                results,
+                validation: ValidationStatus::Relevant,
+                confidence: 1.0,
+                actions_taken: vec![],
+                metadata: CragMetadata::default(),
+            });
+        }
+
+        let start = Instant::now();
+
+        // 1. Initial search (fetch more for filtering headroom)
+        let fetch_k = (k * 2).max(10);
+        let initial_retrieval = self.retrieve(query, fetch_k).await?;
+
+        // Convert RetrievalResult to SearchResult
+        let initial_results: Vec<SearchResult> = initial_retrieval
+            .into_iter()
+            .map(|r| SearchResult {
+                node: r.node,
+                score: r.score,
+            })
+            .collect();
+
+        // Handle empty results
+        if initial_results.is_empty() {
+            return Ok(CragResult {
+                results: vec![],
+                validation: ValidationStatus::NotFound,
+                confidence: 0.0,
+                actions_taken: vec![],
+                metadata: CragMetadata {
+                    original_count: 0,
+                    filtered_count: 0,
+                    search_attempts: 1,
+                    duration_ms: start.elapsed().as_millis() as u64,
+                    ..Default::default()
+                },
+            });
+        }
+
+        // 2. Validate results
+        let validator = CragValidator::new(config.clone());
+        let validation = validator.validate(query, &initial_results).await;
+
+        // 3. If validation passed, return filtered results
+        if !validation.needs_correction {
+            let filtered_results: Vec<SearchResult> = validation
+                .relevant_indices
+                .iter()
+                .filter_map(|&i| initial_results.get(i).cloned())
+                .take(k)
+                .collect();
+
+            let removed_count = initial_results.len().saturating_sub(filtered_results.len());
+            let mut actions = vec![];
+            if removed_count > 0 {
+                actions.push(CorrectiveAction::FilteredResults { removed_count });
+            }
+
+            let validation_status = if filtered_results.len() == initial_results.len() {
+                ValidationStatus::Relevant
+            } else {
+                ValidationStatus::PartiallyRelevant
+            };
+
+            return Ok(CragResult {
+                results: filtered_results.clone(),
+                validation: validation_status,
+                confidence: validation.confidence,
+                actions_taken: actions,
+                metadata: CragMetadata {
+                    original_count: initial_results.len(),
+                    filtered_count: filtered_results.len(),
+                    search_attempts: 1,
+                    duration_ms: start.elapsed().as_millis() as u64,
+                    ..Default::default()
+                },
+            });
+        }
+
+        // 4. Correction needed - use CragCorrector
+        let retriever_adapter = GraphEnhancedRetrieverAdapter {
+            embedder: self.embedder,
+            vector_store: self.vector_store,
+            graph_store: self.graph_store,
+        };
+
+        let corrector = CragCorrector::new(config, retriever_adapter);
+        let mut crag_result = corrector.correct(query, initial_results, validation).await;
+
+        // Truncate to requested k
+        crag_result.results.truncate(k);
+        crag_result.metadata.duration_ms = start.elapsed().as_millis() as u64;
+
+        Ok(crag_result)
+    }
+}
+
+/// Adapter to implement CragRetriever trait for GraphEnhancedRetriever
+struct GraphEnhancedRetrieverAdapter<'a> {
+    embedder: &'a dyn Embedder,
+    vector_store: &'a dyn VectorStore,
+    graph_store: &'a dyn GraphStore,
+}
+
+#[async_trait::async_trait]
+impl<'a> CragRetriever for GraphEnhancedRetrieverAdapter<'a> {
+    async fn search(&self, query: &str, k: usize) -> anyhow::Result<Vec<SearchResult>> {
+        let retriever = GraphEnhancedRetriever::new(self.embedder, self.vector_store, self.graph_store);
+        let results = retriever.retrieve(query, k).await?;
+        Ok(results
+            .into_iter()
+            .map(|r| SearchResult {
+                node: r.node,
+                score: r.score,
+            })
+            .collect())
     }
 }

@@ -38,6 +38,7 @@ lazy_static = { workspace = true }
 # Config
 toml = { workspace = true }
 directories = { workspace = true }
+dirs = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

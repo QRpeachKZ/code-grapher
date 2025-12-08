@@ -1,0 +1,41 @@
+[package]
+name = "code-grapher-llm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "LLM integration for code description generation"
+
+[dependencies]
+code-grapher-core = { workspace = true }
+
+# Async
+tokio = { workspace = true }
+async-trait = { workspace = true }
+
+# HTTP client
+reqwest = { workspace = true, features = ["json"] }
+
+# Serialization
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Error handling
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+
+# Logging
+tracing = { workspace = true }
+
+# Rate limiting
+governor = "0.10"
+
+# Retry
+backoff = { version = "0.4", features = ["tokio"] }
+
+# UUID
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio-test = "0.4"

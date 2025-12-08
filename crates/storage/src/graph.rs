@@ -461,7 +461,11 @@ mod tests {
         // Search without "./" prefix
         let path = Path::new("src/lib.rs");
         let result = store.nodes_by_file(path);
-        assert_eq!(result.len(), 1, "Should find node with ./src/lib.rs when searching for src/lib.rs");
+        assert_eq!(
+            result.len(),
+            1,
+            "Should find node with ./src/lib.rs when searching for src/lib.rs"
+        );
         assert_eq!(result[0], node_id);
     }
 
@@ -476,7 +480,11 @@ mod tests {
         // Search with "./" prefix
         let path = Path::new("./src/lib.rs");
         let result = store.nodes_by_file(path);
-        assert_eq!(result.len(), 1, "Should find node with src/lib.rs when searching for ./src/lib.rs");
+        assert_eq!(
+            result.len(),
+            1,
+            "Should find node with src/lib.rs when searching for ./src/lib.rs"
+        );
         assert_eq!(result[0], node_id);
     }
 
@@ -491,7 +499,11 @@ mod tests {
         // Search with relative path (should match as suffix)
         let path = Path::new("src/lib.rs");
         let result = store.nodes_by_file(path);
-        assert_eq!(result.len(), 1, "Should find node with absolute path when searching with relative suffix");
+        assert_eq!(
+            result.len(),
+            1,
+            "Should find node with absolute path when searching with relative suffix"
+        );
         assert_eq!(result[0], node_id);
     }
 

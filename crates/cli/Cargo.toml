@@ -17,6 +17,7 @@ code-grapher-embedder = { workspace = true }
 code-grapher-storage = { workspace = true }
 code-grapher-retriever = { workspace = true }
 code-grapher-mcp-server = { workspace = true }
+code-grapher-llm = { workspace = true }
 
 # Async
 tokio = { workspace = true }

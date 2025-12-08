@@ -3,7 +3,10 @@ mod parser_factory;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use commands::{BenchmarkCommand, IndexCommand, MigrateCommand, ProjectsCommand, QueryCommand, ServeCommand};
+use commands::{
+    BenchmarkCommand, IndexCommand, MigrateCommand, ProjectsCommand, QueryCommand,
+    SemanticBenchmarkCommand, ServeCommand,
+};
 use tracing_subscriber::{fmt, EnvFilter};
 
 #[derive(Parser)]
@@ -31,6 +34,9 @@ enum Commands {
 
     /// Benchmark vector database backends
     Benchmark(BenchmarkCommand),
+
+    /// Benchmark semantic search quality (precision, recall, MRR)
+    SemanticBenchmark(SemanticBenchmarkCommand),
 
     /// Migrate data between vector database backends
     Migrate(MigrateCommand),
@@ -89,6 +95,7 @@ async fn main() -> Result<()> {
         Commands::Query(cmd) => cmd.execute().await,
         Commands::Projects(cmd) => cmd.execute().await,
         Commands::Benchmark(cmd) => cmd.execute().await,
+        Commands::SemanticBenchmark(cmd) => cmd.execute().await,
         Commands::Migrate(cmd) => cmd.execute().await,
         Commands::Start { project } => {
             // First index (use bge-small for best CoreML performance on macOS)
@@ -101,6 +108,7 @@ async fn main() -> Result<()> {
                 qdrant_url: "http://localhost:6334".to_string(),
                 debug: false,
                 verbose: false,
+                llm: false,
             };
             index_cmd.execute().await?;
 
@@ -110,6 +118,7 @@ async fn main() -> Result<()> {
                 transport: "stdio".to_string(),
                 port: 3000,
                 model: "bge-small".to_string(),
+                legacy: false,
             };
             serve_cmd.execute().await
         }

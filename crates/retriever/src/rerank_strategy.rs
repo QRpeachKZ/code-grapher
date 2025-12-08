@@ -3,6 +3,8 @@
 //! This module provides the strategy enum and decision logic for
 //! determining when to apply reranking based on query analysis.
 
+use std::str::FromStr;
+
 use serde::{Deserialize, Serialize};
 
 use crate::rerank_signals::RerankSignals;
@@ -21,16 +23,6 @@ pub enum RerankStrategy {
 }
 
 impl RerankStrategy {
-    /// Parse from string.
-    #[must_use]
-    pub fn from_str(s: &str) -> Self {
-        match s.to_lowercase().as_str() {
-            "always" => Self::Always,
-            "never" => Self::Never,
-            _ => Self::Auto,
-        }
-    }
-
     /// Get string representation.
     #[must_use]
     pub const fn as_str(&self) -> &'static str {
@@ -39,6 +31,18 @@ impl RerankStrategy {
             Self::Always => "always",
             Self::Never => "never",
         }
+    }
+}
+
+impl FromStr for RerankStrategy {
+    type Err = std::convert::Infallible;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s.to_lowercase().as_str() {
+            "always" => Self::Always,
+            "never" => Self::Never,
+            _ => Self::Auto,
+        })
     }
 }
 
@@ -131,13 +135,22 @@ mod tests {
 
     #[test]
     fn test_strategy_from_str() {
-        assert_eq!(RerankStrategy::from_str("always"), RerankStrategy::Always);
-        assert_eq!(RerankStrategy::from_str("ALWAYS"), RerankStrategy::Always);
-        assert_eq!(RerankStrategy::from_str("never"), RerankStrategy::Never);
-        assert_eq!(RerankStrategy::from_str("NEVER"), RerankStrategy::Never);
-        assert_eq!(RerankStrategy::from_str("auto"), RerankStrategy::Auto);
-        assert_eq!(RerankStrategy::from_str("unknown"), RerankStrategy::Auto);
-        assert_eq!(RerankStrategy::from_str(""), RerankStrategy::Auto);
+        assert_eq!(
+            RerankStrategy::from_str("always"),
+            Ok(RerankStrategy::Always)
+        );
+        assert_eq!(
+            RerankStrategy::from_str("ALWAYS"),
+            Ok(RerankStrategy::Always)
+        );
+        assert_eq!(RerankStrategy::from_str("never"), Ok(RerankStrategy::Never));
+        assert_eq!(RerankStrategy::from_str("NEVER"), Ok(RerankStrategy::Never));
+        assert_eq!(RerankStrategy::from_str("auto"), Ok(RerankStrategy::Auto));
+        assert_eq!(
+            RerankStrategy::from_str("unknown"),
+            Ok(RerankStrategy::Auto)
+        );
+        assert_eq!(RerankStrategy::from_str(""), Ok(RerankStrategy::Auto));
     }
 
     #[test]

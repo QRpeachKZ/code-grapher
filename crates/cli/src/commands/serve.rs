@@ -24,6 +24,10 @@ pub struct ServeCommand {
     /// Embedding model to use (bge-small, bge-base, bge-m3, nomic-coderank)
     #[arg(long, default_value = "bge-m3")]
     pub model: String,
+
+    /// Legacy mode: expose all tools (17+) instead of minimal toolset (2)
+    #[arg(long, default_value = "false")]
+    pub legacy: bool,
 }
 
 impl ServeCommand {
@@ -104,6 +108,7 @@ impl ServeCommand {
                 qdrant_url: "http://localhost:6334".to_string(),
                 debug: false,
                 verbose: false,
+                llm: false,
             };
             index_cmd.execute().await?;
 
@@ -146,8 +151,8 @@ impl ServeCommand {
 
         match self.transport.as_str() {
             "stdio" => {
-                eprintln!("Starting stdio transport");
-                let server = StdioServer::new(tool_registry);
+                eprintln!("Starting stdio transport (legacy_mode: {})", self.legacy);
+                let server = StdioServer::new(tool_registry, self.legacy);
                 server.run().await?;
             }
             "http" => {
