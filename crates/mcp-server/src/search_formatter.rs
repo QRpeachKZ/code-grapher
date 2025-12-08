@@ -3,6 +3,8 @@
 //! This module provides efficient formatting of search results while respecting
 //! token budgets to optimize LLM context usage.
 
+use std::str::FromStr;
+
 use code_grapher_core::{CodeNode, MethodKind, NodeKind, RetrievalResult};
 use code_grapher_retriever::{RerankStrategy, RetrievalFeedback};
 use glob::Pattern;
@@ -96,7 +98,8 @@ impl SearchParams {
         }
 
         if let Some(rerank) = params["rerank"].as_str() {
-            result.rerank = RerankStrategy::from_str(rerank);
+            // RerankStrategy::from_str is infallible (returns Infallible error)
+            result.rerank = RerankStrategy::from_str(rerank).unwrap_or_default();
         }
 
         result.sanitize();

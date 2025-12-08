@@ -310,8 +310,9 @@ impl CodeGrapherConfig {
     ///
     /// Priority (highest to lowest):
     /// 1. `.code-grapher.toml` in project directory
-    /// 2. `~/.local/share/code-grapher/config.toml` (global)
-    /// 3. Default configuration
+    /// 2. `~/.local/share/code-grapher/config.toml` (XDG/Linux style)
+    /// 3. `~/Library/Application Support/code-grapher/config.toml` (macOS style)
+    /// 4. Default configuration
     pub fn load(project_path: Option<&std::path::Path>) -> Self {
         // Try project-level config first
         if let Some(project) = project_path {
@@ -323,7 +324,22 @@ impl CodeGrapherConfig {
             }
         }
 
-        // Try global config
+        // Try XDG-style config (~/.local/share/code-grapher/config.toml)
+        // This takes priority on all platforms for cross-platform consistency
+        if let Some(home) = dirs::home_dir() {
+            let xdg_config = home
+                .join(".local")
+                .join("share")
+                .join("code-grapher")
+                .join("config.toml");
+            if xdg_config.exists() {
+                if let Ok(config) = Self::load_from_file(&xdg_config) {
+                    return config;
+                }
+            }
+        }
+
+        // Try platform-specific global config (~/Library/Application Support on macOS)
         if let Some(dirs) = directories::ProjectDirs::from("", "", "code-grapher") {
             let global_config = dirs.data_dir().join("config.toml");
             if global_config.exists() {
