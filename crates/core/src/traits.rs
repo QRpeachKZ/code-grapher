@@ -51,6 +51,12 @@ pub trait VectorStore: Send + Sync {
 
     /// Get all nodes (useful for iteration)
     async fn get_all(&self) -> Result<Vec<CodeNode>>;
+
+    /// Clear all vectors for a specific project (used for force re-indexing)
+    ///
+    /// # Arguments
+    /// * `project_id` - The project identifier to clear vectors for
+    async fn clear(&self, project_id: &str) -> Result<()>;
 }
 
 /// Text search store trait for BM25/lexical search

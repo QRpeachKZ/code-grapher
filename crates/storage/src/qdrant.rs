@@ -7,9 +7,10 @@
 use async_trait::async_trait;
 use code_grapher_core::{CodeNode, NodeId, Result, SearchResult, VectorStore};
 use qdrant_client::qdrant::{
-    point_id::PointIdOptions, points_selector::PointsSelectorOneOf, CreateCollectionBuilder,
-    DeletePointsBuilder, Distance, GetPointsBuilder, PointId, PointStruct, PointsIdsList,
-    ScrollPointsBuilder, SearchPointsBuilder, UpsertPointsBuilder, VectorParamsBuilder,
+    point_id::PointIdOptions, points_selector::PointsSelectorOneOf, Condition,
+    CreateCollectionBuilder, DeletePointsBuilder, Distance, Filter, GetPointsBuilder, PointId,
+    PointStruct, PointsIdsList, ScrollPointsBuilder, SearchPointsBuilder, UpsertPointsBuilder,
+    VectorParamsBuilder,
 };
 use qdrant_client::Qdrant;
 use serde_json::Value as JsonValue;
@@ -28,6 +29,8 @@ pub struct QdrantVectorStore {
     client: Arc<Qdrant>,
     collection_name: String,
     dimension: usize,
+    /// Project identifier for filtering (set before upsert operations)
+    project_id: std::sync::RwLock<Option<String>>,
 }
 
 impl QdrantVectorStore {
@@ -48,12 +51,26 @@ impl QdrantVectorStore {
             client: Arc::new(client),
             collection_name: collection,
             dimension,
+            project_id: std::sync::RwLock::new(None),
         };
 
         // Ensure collection exists
         store.ensure_collection().await?;
 
         Ok(store)
+    }
+
+    /// Set the project identifier for subsequent operations
+    ///
+    /// This must be called before upsert to ensure project_id is stored in payload
+    pub fn set_project_id(&self, project_id: &str) {
+        let mut guard = self.project_id.write().unwrap();
+        *guard = Some(project_id.to_string());
+    }
+
+    /// Get the current project identifier
+    pub fn get_project_id(&self) -> Option<String> {
+        self.project_id.read().unwrap().clone()
     }
 
     /// Ensure the collection exists, create if not
@@ -91,7 +108,7 @@ impl QdrantVectorStore {
     }
 
     /// Convert CodeNode to Qdrant payload
-    fn node_to_payload(node: &CodeNode) -> HashMap<String, JsonValue> {
+    fn node_to_payload(node: &CodeNode, project_id: Option<&str>) -> HashMap<String, JsonValue> {
         let mut payload = HashMap::new();
 
         // Serialize the entire node as JSON
@@ -109,6 +126,11 @@ impl QdrantVectorStore {
             "file_path".to_string(),
             JsonValue::String(node.file_path.to_string_lossy().to_string()),
         );
+
+        // Add project_id for filtering during clear operations
+        if let Some(pid) = project_id {
+            payload.insert("project_id".to_string(), JsonValue::String(pid.to_string()));
+        }
 
         payload
     }
@@ -179,6 +201,10 @@ impl VectorStore for QdrantVectorStore {
             return Ok(());
         }
 
+        // Get project_id for payload
+        let project_id = self.get_project_id();
+        let project_id_ref = project_id.as_deref();
+
         // Convert to Qdrant points
         let points: Vec<PointStruct> = nodes
             .iter()
@@ -187,7 +213,7 @@ impl VectorStore for QdrantVectorStore {
                 PointStruct::new(
                     Self::uuid_to_point_id(node.id),
                     embedding.clone(),
-                    Self::node_to_payload(node),
+                    Self::node_to_payload(node, project_id_ref),
                 )
             })
             .collect();
@@ -335,6 +361,43 @@ impl VectorStore for QdrantVectorStore {
         debug!("Retrieved {} nodes from Qdrant", nodes.len());
         Ok(nodes)
     }
+
+    async fn clear(&self, project_id: &str) -> Result<()> {
+        debug!(
+            "Clearing Qdrant collection '{}' for project '{}'",
+            self.collection_name, project_id
+        );
+
+        // Delete points matching project_id using filter
+        let filter = Filter::must([Condition::matches("project_id", project_id.to_string())]);
+
+        let result = self
+            .client
+            .delete_points(
+                DeletePointsBuilder::new(&self.collection_name)
+                    .points(PointsSelectorOneOf::Filter(filter))
+                    .wait(true),
+            )
+            .await;
+
+        match result {
+            Ok(response) => {
+                debug!(
+                    "Deleted points for project '{}' from collection '{}': {:?}",
+                    project_id, self.collection_name, response.result
+                );
+            }
+            Err(e) => {
+                // Log warning but don't fail - collection might be empty or not exist yet
+                warn!(
+                    "Failed to delete points for project '{}': {} (this may be expected for new projects)",
+                    project_id, e
+                );
+            }
+        }
+
+        Ok(())
+    }
 }
 
 /// Convert Qdrant Value to serde_json Value
@@ -399,19 +462,34 @@ mod tests {
     #[test]
     fn test_node_serialization() {
         let node = create_test_node("test_func");
-        let payload = QdrantVectorStore::node_to_payload(&node);
+        let payload = QdrantVectorStore::node_to_payload(&node, Some("test_project"));
 
         assert!(payload.contains_key("node"));
         assert!(payload.contains_key("name"));
+        assert!(payload.contains_key("project_id"));
         assert_eq!(
             payload.get("name").unwrap(),
             &JsonValue::String("test_func".to_string())
+        );
+        assert_eq!(
+            payload.get("project_id").unwrap(),
+            &JsonValue::String("test_project".to_string())
         );
 
         // Roundtrip test
         let recovered = QdrantVectorStore::payload_to_node(&payload);
         assert!(recovered.is_some());
         assert_eq!(recovered.unwrap().name, "test_func");
+    }
+
+    #[test]
+    fn test_node_serialization_without_project() {
+        let node = create_test_node("test_func");
+        let payload = QdrantVectorStore::node_to_payload(&node, None);
+
+        assert!(payload.contains_key("node"));
+        assert!(payload.contains_key("name"));
+        assert!(!payload.contains_key("project_id"));
     }
 
     #[test]

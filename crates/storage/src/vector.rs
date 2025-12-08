@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use code_grapher_core::{CodeNode, NodeId, Result, SearchResult, VectorStore};
 use std::collections::HashMap;
+use tracing::debug;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -251,6 +252,32 @@ impl VectorStore for LanceDbVectorStore {
     async fn get_all(&self) -> Result<Vec<CodeNode>> {
         let store = self.nodes.read().unwrap();
         Ok(store.values().map(|(node, _)| node.clone()).collect())
+    }
+
+    async fn clear(&self, project_id: &str) -> Result<()> {
+        debug!("Clearing LanceDbVectorStore for project '{}'", project_id);
+
+        // Note: LanceDbVectorStore uses separate directories per project,
+        // so we clear everything (the storage_dir is already project-specific)
+        {
+            let mut store = self.nodes.write().map_err(|e| {
+                code_grapher_core::CodeGrapherError::StorageError(format!(
+                    "Failed to acquire write lock: {}",
+                    e
+                ))
+            })?;
+            store.clear();
+        }
+
+        self.save_to_disk().map_err(|e| {
+            code_grapher_core::CodeGrapherError::StorageError(format!(
+                "Failed to persist cleared state: {}",
+                e
+            ))
+        })?;
+
+        debug!("LanceDbVectorStore cleared for project '{}'", project_id);
+        Ok(())
     }
 }
 

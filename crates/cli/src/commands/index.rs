@@ -176,6 +176,12 @@ impl IndexCommand {
                 pb.finish_and_clear();
                 println!("   Connected to Qdrant at {}", self.qdrant_url);
 
+                // Set project_id for Qdrant operations
+                qdrant_store.set_project_id(&project_name);
+
+                // Note: clear() is called later, right before upsert,
+                // to avoid data loss if indexing fails mid-process
+
                 Arc::new(qdrant_store)
             }
         };
@@ -318,6 +324,18 @@ impl IndexCommand {
             pb.inc(chunk.len() as u64);
         }
         pb.finish_and_clear();
+
+        // Clear old data before storing new (only in force mode)
+        // This is done here (after parsing/embedding) to avoid data loss if indexing fails
+        if self.force {
+            let pb = self.create_spinner(&format!("Clearing old data for '{}'...", project_name));
+            vector_store.clear(&project_name).await?;
+            pb.finish_and_clear();
+            self.debug_log(&format!(
+                "Force mode: cleared old vectors for project '{}'",
+                project_name
+            ));
+        }
 
         // Store data
         let pb = self.create_spinner("Storing vectors...");
