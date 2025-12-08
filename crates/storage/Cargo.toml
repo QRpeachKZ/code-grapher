@@ -35,5 +35,8 @@ uuid = { workspace = true }
 # Logging
 tracing = { workspace = true }
 
+# Utilities
+chrono = { workspace = true }
+
 [dev-dependencies]
 tempfile = { workspace = true }

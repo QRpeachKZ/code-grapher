@@ -536,6 +536,15 @@ impl SparseEmbedding {
         self.entries.len()
     }
 
+    /// Convert to Qdrant sparse vector format (indices, values).
+    ///
+    /// Returns a tuple of (indices, values) suitable for Qdrant's sparse vector API.
+    pub fn to_qdrant_indices_values(&self) -> (Vec<u32>, Vec<f32>) {
+        let indices: Vec<u32> = self.entries.iter().map(|e| e.token_id).collect();
+        let values: Vec<f32> = self.entries.iter().map(|e| e.weight).collect();
+        (indices, values)
+    }
+
     /// Compute dot product with another sparse embedding
     pub fn dot(&self, other: &SparseEmbedding) -> f32 {
         let mut score = 0.0f32;

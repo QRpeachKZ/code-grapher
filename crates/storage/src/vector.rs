@@ -1,10 +1,10 @@
 use async_trait::async_trait;
 use code_grapher_core::{CodeNode, NodeId, Result, SearchResult, VectorStore};
 use std::collections::HashMap;
-use tracing::debug;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
+use tracing::debug;
 
 /// Type alias for node storage: (CodeNode, embedding vector)
 type NodeEntry = (CodeNode, Vec<f32>);

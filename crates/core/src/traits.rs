@@ -143,3 +143,106 @@ pub trait GraphStore: Send + Sync {
     /// Get all edges in the graph
     fn all_edges(&self) -> Vec<CodeEdge>;
 }
+
+// ============================================================================
+// Hybrid Search Types (for Qdrant modernization)
+// ============================================================================
+
+/// Search filters for hybrid vector search
+#[derive(Debug, Default, Clone)]
+pub struct HybridSearchFilters {
+    /// Filter by programming language
+    pub language: Option<String>,
+    /// Filter by node kind (function, class, method, etc.)
+    pub node_kind: Option<String>,
+    /// Filter by file path prefix
+    pub file_path_prefix: Option<String>,
+    /// Filter by minimum line number
+    pub min_line: Option<u32>,
+    /// Filter by maximum line number
+    pub max_line: Option<u32>,
+}
+
+/// Result from hybrid chunk-level search
+#[derive(Debug, Clone)]
+pub struct HybridChunkResult {
+    /// Unique chunk identifier
+    pub chunk_id: String,
+    /// Parent node ID
+    pub parent_node_id: NodeId,
+    /// Chunk content
+    pub content: String,
+    /// Similarity score (combined dense + sparse)
+    pub score: f32,
+    /// File path
+    pub file_path: String,
+    /// Qualified name of parent node
+    pub qualified_name: String,
+    /// Start line number
+    pub start_line: u32,
+    /// End line number
+    pub end_line: u32,
+}
+
+/// Input for hybrid upsert operation
+pub struct HybridUpsertInput {
+    /// Code node containing chunks
+    pub node: CodeNode,
+    /// Embeddings for each chunk (dense + optional sparse)
+    pub chunk_embeddings: Vec<HybridChunkEmbedding>,
+}
+
+/// Embeddings for a single chunk in hybrid mode
+pub struct HybridChunkEmbedding {
+    /// Index of chunk in node.chunks
+    pub chunk_index: usize,
+    /// Dense embedding vector
+    pub dense: Vec<f32>,
+    /// Optional sparse embedding for hybrid search
+    pub sparse: Option<SparseEmbedding>,
+}
+
+/// Extended vector store trait with hybrid search support
+///
+/// This trait extends VectorStore with chunk-level operations and
+/// hybrid search capabilities (dense + sparse vectors with RRF fusion).
+///
+/// Designed for Qdrant backend but can be implemented by other stores.
+#[async_trait]
+pub trait HybridVectorStore: VectorStore {
+    /// Upsert chunks with hybrid embeddings (dense + sparse)
+    ///
+    /// # Arguments
+    /// * `inputs` - Vector of nodes with their chunk embeddings
+    ///
+    /// # Returns
+    /// Number of chunk points upserted
+    async fn upsert_chunks(&self, inputs: &[HybridUpsertInput]) -> Result<usize>;
+
+    /// Hybrid search combining dense and sparse vectors
+    ///
+    /// Uses RRF (Reciprocal Rank Fusion) to combine results from
+    /// dense semantic search and sparse keyword matching.
+    ///
+    /// # Arguments
+    /// * `query_dense` - Dense query embedding
+    /// * `query_sparse` - Optional sparse query embedding
+    /// * `k` - Number of results to return
+    /// * `filters` - Optional search filters
+    async fn hybrid_search(
+        &self,
+        query_dense: &[f32],
+        query_sparse: Option<&SparseEmbedding>,
+        k: usize,
+        filters: Option<HybridSearchFilters>,
+    ) -> Result<Vec<HybridChunkResult>>;
+
+    /// Check if sparse vectors are enabled for this store
+    fn supports_sparse(&self) -> bool;
+
+    /// Set project ID for multi-tenancy filtering
+    fn set_project_id(&self, project_id: &str);
+
+    /// Get current project ID
+    fn get_project_id(&self) -> Option<String>;
+}
