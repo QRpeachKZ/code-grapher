@@ -25,8 +25,9 @@ pub struct ServeCommand {
     #[arg(long, default_value = "bge-m3")]
     pub model: String,
 
-    /// Legacy mode: expose all tools (17+) instead of minimal toolset (2)
-    #[arg(long, default_value = "false")]
+    /// [DEPRECATED] Legacy mode flag is no longer used - all tools are always exposed.
+    /// Kept for backward compatibility with existing configurations.
+    #[arg(long, default_value = "false", hide = true)]
     pub legacy: bool,
 }
 
@@ -151,8 +152,9 @@ impl ServeCommand {
 
         match self.transport.as_str() {
             "stdio" => {
-                eprintln!("Starting stdio transport (legacy_mode: {})", self.legacy);
-                let server = StdioServer::new(tool_registry, self.legacy);
+                eprintln!("Starting stdio transport (all tools enabled)");
+                // legacy flag is ignored - all tools are always exposed
+                let server = StdioServer::new(tool_registry, true);
                 server.run().await?;
             }
             "http" => {

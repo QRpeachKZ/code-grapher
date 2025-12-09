@@ -249,6 +249,19 @@ mod tests {
         async fn get_all(&self) -> Result<Vec<CodeNode>> {
             Ok(vec![])
         }
+
+        async fn clear(&self, _project_id: &str) -> Result<()> {
+            let mut store = self.nodes.write().unwrap();
+            store.clear();
+            Ok(())
+        }
+
+        async fn delete_by_file_paths(
+            &self,
+            _file_paths: &[std::path::PathBuf],
+        ) -> Result<usize> {
+            Ok(0)
+        }
     }
 
     // Mock text store

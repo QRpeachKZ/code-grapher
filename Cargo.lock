@@ -1623,7 +1623,7 @@ dependencies = [
 
 [[package]]
 name = "code-grapher"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1653,7 +1653,7 @@ dependencies = [
 
 [[package]]
 name = "code-grapher-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1675,7 +1675,7 @@ dependencies = [
 
 [[package]]
 name = "code-grapher-embedder"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1699,7 +1699,7 @@ dependencies = [
 
 [[package]]
 name = "code-grapher-llm"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1718,7 +1718,7 @@ dependencies = [
 
 [[package]]
 name = "code-grapher-mcp-server"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1741,7 +1741,7 @@ dependencies = [
 
 [[package]]
 name = "code-grapher-parser"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "code-grapher-core",
@@ -1762,7 +1762,7 @@ dependencies = [
 
 [[package]]
 name = "code-grapher-retriever"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1783,11 +1783,12 @@ dependencies = [
 
 [[package]]
 name = "code-grapher-storage"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "arrow 57.1.0",
  "async-trait",
+ "chrono",
  "code-grapher-core",
  "lancedb",
  "petgraph 0.8.3",
