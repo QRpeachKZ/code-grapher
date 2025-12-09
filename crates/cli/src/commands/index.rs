@@ -211,15 +211,62 @@ impl IndexCommand {
             self.find_changed_files(&files, &stored_hashes, &current_hashes)?
         };
 
-        if files_to_index.is_empty() {
+        // Find deleted files (previously indexed but no longer on disk)
+        let deleted_files = if self.force {
+            Vec::new() // Force mode clears everything anyway
+        } else {
+            self.find_deleted_files(&files, &stored_hashes)
+        };
+
+        // Combine changed and deleted files for cleanup
+        let files_to_cleanup: Vec<PathBuf> = files_to_index
+            .iter()
+            .chain(deleted_files.iter())
+            .cloned()
+            .collect();
+
+        // Clean up old chunks for modified/deleted files BEFORE indexing
+        if !files_to_cleanup.is_empty() && !self.force {
+            let pb = self.create_spinner("Cleaning up old chunks...");
+            let deleted_count = vector_store.delete_by_file_paths(&files_to_cleanup).await?;
+            pb.finish_and_clear();
+
+            if deleted_count > 0 || !deleted_files.is_empty() {
+                self.debug_log(&format!(
+                    "Cleaned up: {} chunks from {} modified files, {} deleted files detected",
+                    deleted_count,
+                    files_to_index.len(),
+                    deleted_files.len()
+                ));
+            }
+        }
+
+        if files_to_index.is_empty() && deleted_files.is_empty() {
             println!("✓ Index is up to date ({} files)", files.len());
             return Ok(());
         }
 
+        if files_to_index.is_empty() && !deleted_files.is_empty() {
+            // Only deletions, no new files to index
+            println!(
+                "✓ Cleaned up {} deleted files ({} total files)",
+                deleted_files.len(),
+                files.len()
+            );
+            // Still need to save updated hashes (without deleted files)
+            self.save_file_hashes(&hash_file, &current_hashes)?;
+            return Ok(());
+        }
+
         println!(
-            "   {} files to index (of {} total)",
+            "   {} files to index (of {} total){}",
             files_to_index.len(),
-            files.len()
+            files.len(),
+            if !deleted_files.is_empty() {
+                format!(", {} deleted", deleted_files.len())
+            } else {
+                String::new()
+            }
         );
 
         // Parse files with progress bar
@@ -674,6 +721,23 @@ impl IndexCommand {
         }
 
         Ok(changed)
+    }
+
+    /// Find files that were previously indexed but no longer exist on disk.
+    ///
+    /// Compares stored file hashes with current files to detect deletions.
+    fn find_deleted_files(
+        &self,
+        current_files: &[PathBuf],
+        stored_hashes: &HashMap<PathBuf, String>,
+    ) -> Vec<PathBuf> {
+        let current_set: std::collections::HashSet<&PathBuf> = current_files.iter().collect();
+
+        stored_hashes
+            .keys()
+            .filter(|path| !current_set.contains(path))
+            .cloned()
+            .collect()
     }
 
     fn save_metadata(

@@ -57,6 +57,17 @@ pub trait VectorStore: Send + Sync {
     /// # Arguments
     /// * `project_id` - The project identifier to clear vectors for
     async fn clear(&self, project_id: &str) -> Result<()>;
+
+    /// Delete all nodes belonging to specific files
+    ///
+    /// Used for incremental indexing to clean up old chunks before re-indexing modified files.
+    ///
+    /// # Arguments
+    /// * `file_paths` - List of file paths whose nodes should be deleted
+    ///
+    /// # Returns
+    /// Number of nodes deleted
+    async fn delete_by_file_paths(&self, file_paths: &[PathBuf]) -> Result<usize>;
 }
 
 /// Text search store trait for BM25/lexical search

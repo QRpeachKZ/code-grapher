@@ -279,6 +279,51 @@ impl VectorStore for LanceDbVectorStore {
         debug!("LanceDbVectorStore cleared for project '{}'", project_id);
         Ok(())
     }
+
+    async fn delete_by_file_paths(&self, file_paths: &[PathBuf]) -> Result<usize> {
+        if file_paths.is_empty() {
+            return Ok(0);
+        }
+
+        let deleted_count;
+        {
+            let mut store = self.nodes.write().map_err(|e| {
+                code_grapher_core::CodeGrapherError::StorageError(format!(
+                    "Failed to acquire write lock: {}",
+                    e
+                ))
+            })?;
+
+            // Collect IDs to delete (nodes whose file_path matches any of the input paths)
+            let ids_to_delete: Vec<NodeId> = store
+                .iter()
+                .filter(|(_, (node, _))| file_paths.contains(&node.file_path))
+                .map(|(id, _)| *id)
+                .collect();
+
+            deleted_count = ids_to_delete.len();
+
+            for id in ids_to_delete {
+                store.remove(&id);
+            }
+        }
+
+        if deleted_count > 0 {
+            self.save_to_disk().map_err(|e| {
+                code_grapher_core::CodeGrapherError::StorageError(format!(
+                    "Failed to persist after delete_by_file_paths: {}",
+                    e
+                ))
+            })?;
+            debug!(
+                "Deleted {} nodes from LanceDbVectorStore for {} files",
+                deleted_count,
+                file_paths.len()
+            );
+        }
+
+        Ok(deleted_count)
+    }
 }
 
 #[cfg(test)]
@@ -355,5 +400,169 @@ mod tests {
 
         assert_eq!(results.len(), 2);
         assert_eq!(results[0].node.name, "func1"); // Should be closer to query
+    }
+
+    fn create_test_node_with_file(name: &str, file_path: &str) -> CodeNode {
+        CodeNode {
+            id: Uuid::new_v4(),
+            kind: NodeKind::Function {
+                signature: format!("def {}()", name),
+                is_async: false,
+                decorators: vec![],
+            },
+            name: name.to_string(),
+            qualified_name: name.to_string(),
+            file_path: PathBuf::from(file_path),
+            span: Span {
+                start_byte: 0,
+                end_byte: 0,
+                start_line: 1,
+                end_line: 1,
+            },
+            source_code: String::new(),
+            docstring: None,
+            parsed_docstring: None,
+            file_hash: String::new(),
+            comments: None,
+            chunks: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_delete_by_file_paths() {
+        let temp_dir = TempDir::new().expect("Failed to create temp dir");
+        let db_file = temp_dir.path().join("vectors.db");
+        let store = LanceDbVectorStore::new(&db_file, "test")
+            .await
+            .unwrap();
+
+        // Create nodes from different files
+        let node1 = create_test_node_with_file("func1", "src/file1.py");
+        let node2 = create_test_node_with_file("func2", "src/file1.py");
+        let node3 = create_test_node_with_file("func3", "src/file2.py");
+        let node4 = create_test_node_with_file("func4", "src/file3.py");
+
+        let node1_id = node1.id;
+        let node2_id = node2.id;
+        let node3_id = node3.id;
+        let node4_id = node4.id;
+
+        let embedding = vec![0.1, 0.2, 0.3];
+        store
+            .upsert(
+                &[node1, node2, node3, node4],
+                &[
+                    embedding.clone(),
+                    embedding.clone(),
+                    embedding.clone(),
+                    embedding.clone(),
+                ],
+            )
+            .await
+            .unwrap();
+
+        // Verify all nodes exist
+        assert!(store.get(node1_id).await.unwrap().is_some());
+        assert!(store.get(node2_id).await.unwrap().is_some());
+        assert!(store.get(node3_id).await.unwrap().is_some());
+        assert!(store.get(node4_id).await.unwrap().is_some());
+
+        // Delete nodes from file1.py only
+        let deleted = store
+            .delete_by_file_paths(&[PathBuf::from("src/file1.py")])
+            .await
+            .unwrap();
+
+        assert_eq!(deleted, 2); // Should delete 2 nodes from file1.py
+
+        // Verify file1.py nodes are gone
+        assert!(store.get(node1_id).await.unwrap().is_none());
+        assert!(store.get(node2_id).await.unwrap().is_none());
+
+        // Verify other files' nodes still exist
+        assert!(store.get(node3_id).await.unwrap().is_some());
+        assert!(store.get(node4_id).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn test_delete_by_file_paths_multiple_files() {
+        let temp_dir = TempDir::new().expect("Failed to create temp dir");
+        let db_file = temp_dir.path().join("vectors.db");
+        let store = LanceDbVectorStore::new(&db_file, "test")
+            .await
+            .unwrap();
+
+        let node1 = create_test_node_with_file("func1", "src/a.py");
+        let node2 = create_test_node_with_file("func2", "src/b.py");
+        let node3 = create_test_node_with_file("func3", "src/c.py");
+
+        let node3_id = node3.id;
+
+        let embedding = vec![0.1, 0.2, 0.3];
+        store
+            .upsert(
+                &[node1, node2, node3],
+                &[embedding.clone(), embedding.clone(), embedding.clone()],
+            )
+            .await
+            .unwrap();
+
+        // Delete from multiple files at once
+        let deleted = store
+            .delete_by_file_paths(&[PathBuf::from("src/a.py"), PathBuf::from("src/b.py")])
+            .await
+            .unwrap();
+
+        assert_eq!(deleted, 2);
+
+        // Only c.py should remain
+        let all = store.get_all().await.unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].id, node3_id);
+    }
+
+    #[tokio::test]
+    async fn test_delete_by_file_paths_empty() {
+        let temp_dir = TempDir::new().expect("Failed to create temp dir");
+        let db_file = temp_dir.path().join("vectors.db");
+        let store = LanceDbVectorStore::new(&db_file, "test")
+            .await
+            .unwrap();
+
+        let node = create_test_node("func1");
+        let embedding = vec![0.1, 0.2, 0.3];
+        store.upsert(&[node], &[embedding]).await.unwrap();
+
+        // Empty file list should do nothing
+        let deleted = store.delete_by_file_paths(&[]).await.unwrap();
+        assert_eq!(deleted, 0);
+
+        // Node should still exist
+        let all = store.get_all().await.unwrap();
+        assert_eq!(all.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_delete_by_file_paths_nonexistent() {
+        let temp_dir = TempDir::new().expect("Failed to create temp dir");
+        let db_file = temp_dir.path().join("vectors.db");
+        let store = LanceDbVectorStore::new(&db_file, "test")
+            .await
+            .unwrap();
+
+        let node = create_test_node_with_file("func1", "src/exists.py");
+        let embedding = vec![0.1, 0.2, 0.3];
+        store.upsert(&[node], &[embedding]).await.unwrap();
+
+        // Delete non-existent file should do nothing
+        let deleted = store
+            .delete_by_file_paths(&[PathBuf::from("src/doesnt_exist.py")])
+            .await
+            .unwrap();
+        assert_eq!(deleted, 0);
+
+        // Node should still exist
+        let all = store.get_all().await.unwrap();
+        assert_eq!(all.len(), 1);
     }
 }

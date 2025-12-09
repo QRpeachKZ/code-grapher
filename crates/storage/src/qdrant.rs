@@ -18,17 +18,18 @@ use code_grapher_core::{
 };
 use qdrant_client::qdrant::{
     point_id::PointIdOptions, points_selector::PointsSelectorOneOf, vectors::VectorsOptions,
-    vectors_config::Config, Condition, CreateCollectionBuilder, CreateFieldIndexCollectionBuilder,
-    DeletePointsBuilder, Distance, FieldType, Filter, GetPointsBuilder, HnswConfigDiff,
-    NamedVectors, PointId, PointStruct, PointsIdsList, PrefetchQueryBuilder, Query,
-    QueryPointsBuilder, ScrollPointsBuilder, SearchPointsBuilder, SparseVectorParamsBuilder,
-    SparseVectorsConfigBuilder, UpsertPointsBuilder, Vector, VectorParams, VectorParamsBuilder,
-    VectorsConfig,
+    vectors_config::Config, Condition, CountPointsBuilder, CreateCollectionBuilder,
+    CreateFieldIndexCollectionBuilder, DeletePointsBuilder, Distance, FieldType, Filter,
+    GetPointsBuilder, HnswConfigDiff, NamedVectors, PointId, PointStruct, PointsIdsList,
+    PrefetchQueryBuilder, Query, QueryPointsBuilder, ScrollPointsBuilder, SearchPointsBuilder,
+    SparseVectorParamsBuilder, SparseVectorsConfigBuilder, UpsertPointsBuilder, Vector,
+    VectorParams, VectorParamsBuilder, VectorsConfig,
 };
 use qdrant_client::Qdrant;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tracing::{debug, warn};
 
@@ -1149,6 +1150,65 @@ impl VectorStore for QdrantVectorStore {
         }
 
         Ok(())
+    }
+
+    async fn delete_by_file_paths(&self, file_paths: &[PathBuf]) -> Result<usize> {
+        if file_paths.is_empty() {
+            return Ok(0);
+        }
+
+        // Convert PathBufs to strings for Qdrant filter
+        let path_strings: Vec<String> = file_paths
+            .iter()
+            .filter_map(|p| p.to_str().map(|s| s.to_string()))
+            .collect();
+
+        if path_strings.is_empty() {
+            return Ok(0);
+        }
+
+        // Build filter: file_path IN [path1, path2, ...]
+        // Using should (OR) condition for multiple paths
+        let conditions: Vec<Condition> = path_strings
+            .iter()
+            .map(|path| Condition::matches("file_path", path.clone()))
+            .collect();
+
+        let filter = Filter::should(conditions);
+
+        // Count points before deletion (for accurate count)
+        let count_before = self
+            .client
+            .count(
+                CountPointsBuilder::new(&self.collection_name)
+                    .filter(filter.clone())
+                    .exact(true),
+            )
+            .await
+            .map(|r| r.result.map(|c| c.count).unwrap_or(0))
+            .unwrap_or(0) as usize;
+
+        if count_before == 0 {
+            return Ok(0);
+        }
+
+        // Delete points matching the filter
+        self.client
+            .delete_points(
+                DeletePointsBuilder::new(&self.collection_name)
+                    .points(PointsSelectorOneOf::Filter(filter))
+                    .wait(true),
+            )
+            .await
+            .map_err(|e| CodeGrapherError::StorageError(e.to_string()))?;
+
+        debug!(
+            "Deleted {} points from Qdrant for {} files",
+            count_before,
+            file_paths.len()
+        );
+
+        Ok(count_before)
     }
 }
 

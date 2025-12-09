@@ -255,6 +255,13 @@ mod tests {
             store.clear();
             Ok(())
         }
+
+        async fn delete_by_file_paths(
+            &self,
+            _file_paths: &[std::path::PathBuf],
+        ) -> Result<usize> {
+            Ok(0)
+        }
     }
 
     // Mock text store
