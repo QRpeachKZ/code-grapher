@@ -366,6 +366,11 @@ impl PythonParser {
         let mut edges = Vec::new();
 
         // Tree-sitter query for import statements
+        // We use named captures to distinguish between:
+        // - @import_module: `import foo.bar` - the full module path
+        // - @imported_name: `from foo import bar` - the specific imported symbol
+        // - @from_module: module path in from-import (ignored for edge creation)
+        // - @relative_module: relative import path (ignored for edge creation)
         let import_query = match Query::new(
             &tree_sitter_python::LANGUAGE.into(),
             r#"
@@ -387,6 +392,17 @@ impl PythonParser {
                 });
             }
         };
+
+        // Get capture indices for filtering
+        let capture_names = import_query.capture_names();
+        let import_module_idx = capture_names
+            .iter()
+            .position(|n| *n == "import_module")
+            .map(|i| i as u32);
+        let imported_name_idx = capture_names
+            .iter()
+            .position(|n| *n == "imported_name")
+            .map(|i| i as u32);
 
         for (file_path, content) in file_contents {
             // Parse the file
@@ -419,32 +435,50 @@ impl PythonParser {
             let mut matches = cursor.matches(&import_query, tree.root_node(), source_bytes);
             while let Some(match_) = matches.next() {
                 for capture in match_.captures.iter() {
+                    // Only process @import_module and @imported_name captures
+                    // Skip @from_module and @relative_module as they are module paths, not symbols
+                    let is_relevant_capture = Some(capture.index) == import_module_idx
+                        || Some(capture.index) == imported_name_idx;
+                    if !is_relevant_capture {
+                        continue;
+                    }
+
                     let import_name: &str = match capture.node.utf8_text(source_bytes) {
                         Ok(name) => name,
                         Err(_) => continue,
                     };
 
-                    // Try to find the imported symbol
+                    // Extract simple name (last component) for matching
+                    // e.g., "src.database.session" -> "session", "ContentRepository" -> "ContentRepository"
+                    let simple_name = import_name.rsplit('.').next().unwrap_or(import_name);
+
+                    // Try to find the imported symbol using exact match strategies
                     let target_id = if let Some(&id) = name_to_id.get(import_name) {
+                        // Exact qualified name match
                         Some(id)
-                    } else if let Some(candidates) = simple_name_to_nodes.get(import_name) {
+                    } else if let Some(candidates) = simple_name_to_nodes.get(simple_name) {
+                        // Exact simple name match
                         candidates.first().map(|n| n.id)
                     } else {
-                        // Try matching module prefix
-                        let import_string = import_name.to_string();
+                        // Try matching by qualified name suffix (exact component match)
+                        // e.g., import_name="ContentRepository" should match "content.ContentRepository"
+                        // but NOT "get_content_repository_status"
                         name_to_id
                             .iter()
                             .find(|(qn, _)| {
-                                qn.starts_with(import_name) || qn.ends_with(&import_string)
+                                // Check if qualified name ends with ".{import_name}" or equals import_name
+                                qn == &import_name
+                                    || qn.ends_with(&format!(".{}", simple_name))
+                                    || qn.rsplit('.').next() == Some(simple_name)
                             })
                             .map(|(_, id)| *id)
                     };
 
                     if let Some(target_id) = target_id {
                         // Link from each function in this file to the imported symbol
+                        // Only if the function actually uses the import as an identifier
                         for func in &file_functions {
-                            // Only create edge if function actually uses the import
-                            if func.source_code.contains(import_name) {
+                            if Self::uses_identifier(&func.source_code, simple_name) {
                                 edges.push(CodeEdge {
                                     from_id: func.id,
                                     to_id: target_id,
@@ -458,6 +492,35 @@ impl PythonParser {
         }
 
         Ok(edges)
+    }
+
+    /// Check if source code uses an identifier (not just contains it as substring).
+    /// Uses regex word boundary matching to avoid false positives.
+    /// e.g., "status" should match "status.HTTP_200" but not "get_status" or "status_code"
+    fn uses_identifier(source: &str, identifier: &str) -> bool {
+        // Simple word boundary check: identifier must be surrounded by non-alphanumeric chars
+        // or be at string boundaries
+        for (i, _) in source.match_indices(identifier) {
+            let before_ok = i == 0
+                || !source
+                    .as_bytes()
+                    .get(i - 1)
+                    .map(|&c| c.is_ascii_alphanumeric() || c == b'_')
+                    .unwrap_or(false);
+
+            let after_idx = i + identifier.len();
+            let after_ok = after_idx >= source.len()
+                || !source
+                    .as_bytes()
+                    .get(after_idx)
+                    .map(|&c| c.is_ascii_alphanumeric() || c == b'_')
+                    .unwrap_or(false);
+
+            if before_ok && after_ok {
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -1143,6 +1206,139 @@ class Container:
         assert!(
             has_contains_edge,
             "Should find Container -> method contains edge"
+        );
+    }
+
+    #[test]
+    fn test_uses_identifier_exact_match() {
+        // Should match standalone identifier
+        assert!(PythonParser::uses_identifier("status.HTTP_200", "status"));
+        assert!(PythonParser::uses_identifier("foo(status)", "status"));
+        assert!(PythonParser::uses_identifier("status", "status"));
+        assert!(PythonParser::uses_identifier("x = status", "status"));
+    }
+
+    #[test]
+    fn test_uses_identifier_no_substring_match() {
+        // Should NOT match as part of another identifier
+        assert!(!PythonParser::uses_identifier("get_status", "status"));
+        assert!(!PythonParser::uses_identifier("status_code", "status"));
+        assert!(!PythonParser::uses_identifier("get_pages_access_status", "status"));
+        assert!(!PythonParser::uses_identifier("user_status_handler", "status"));
+    }
+
+    #[test]
+    fn test_uses_identifier_method_calls() {
+        // Should match method receiver
+        assert!(PythonParser::uses_identifier("content_rep.get_pages_access_status()", "content_rep"));
+        // Method name after dot IS considered a valid identifier usage
+        // This is correct because if you import a class with method X, using obj.X() does use that symbol
+        assert!(PythonParser::uses_identifier("content_rep.get_pages_access_status()", "get_pages_access_status"));
+        // Standalone call
+        assert!(PythonParser::uses_identifier("result = get_pages_access_status()", "get_pages_access_status"));
+    }
+
+    #[test]
+    fn test_uses_identifier_common_names() {
+        // Test common short names that could cause false positives
+        assert!(PythonParser::uses_identifier("Response(data)", "Response"));
+        assert!(!PythonParser::uses_identifier("JSONResponse(data)", "Response"));
+        assert!(PythonParser::uses_identifier("from fastapi import Response", "Response"));
+    }
+
+    #[test]
+    fn test_import_edges_no_false_positives() {
+        let parser = PythonParser::new().unwrap();
+
+        // File 1: health.py - imports ping_db, Response, status
+        // Does NOT import or use get_pages_access_status
+        let health_code = r#"
+from fastapi import APIRouter, Response, status
+from src.database.session import ping_db
+
+async def liveness() -> Response:
+    ok = await ping_db()
+    return Response(status_code=status.HTTP_200_OK if ok else status.HTTP_503_SERVICE_UNAVAILABLE)
+"#;
+
+        // File 2: content.py - defines ContentRepository with get_pages_access_status method
+        let content_code = r#"
+class ContentRepository:
+    async def get_pages_access_status(self, space_ids=None):
+        return {"status": "ok"}
+"#;
+
+        // File 3: user_access.py - imports ContentRepository, calls get_pages_access_status
+        let user_access_code = r#"
+from src.database.repositories import ContentRepository
+
+async def get_user_access(user_name: str):
+    content_rep = ContentRepository()
+    result = await content_rep.get_pages_access_status()
+    return result
+"#;
+
+        let health_path = PathBuf::from("health.py");
+        let content_path = PathBuf::from("content.py");
+        let user_access_path = PathBuf::from("user_access.py");
+
+        let mut all_nodes = Vec::new();
+        all_nodes.extend(parser.parse_file(&health_path, health_code).unwrap());
+        all_nodes.extend(parser.parse_file(&content_path, content_code).unwrap());
+        all_nodes.extend(parser.parse_file(&user_access_path, user_access_code).unwrap());
+
+        let file_contents = vec![
+            (health_path.clone(), health_code.to_string()),
+            (content_path.clone(), content_code.to_string()),
+            (user_access_path.clone(), user_access_code.to_string()),
+        ];
+
+        let edges = parser.extract_edges(&all_nodes, &file_contents).unwrap();
+
+        // Find the liveness function node
+        let liveness_node = all_nodes
+            .iter()
+            .find(|n| n.name == "liveness")
+            .expect("Should find liveness function");
+
+        // Find get_pages_access_status method node
+        let get_pages_node = all_nodes
+            .iter()
+            .find(|n| n.name == "get_pages_access_status")
+            .expect("Should find get_pages_access_status method");
+
+        // Check that liveness does NOT have an import edge to get_pages_access_status
+        let false_import_edge = edges.iter().any(|e| {
+            e.from_id == liveness_node.id
+                && e.to_id == get_pages_node.id
+                && e.kind == EdgeKind::Imports
+        });
+
+        assert!(
+            !false_import_edge,
+            "liveness should NOT have import edge to get_pages_access_status"
+        );
+
+        // Verify that get_user_access DOES have proper edges to ContentRepository
+        let get_user_access_node = all_nodes
+            .iter()
+            .find(|n| n.name == "get_user_access")
+            .expect("Should find get_user_access function");
+
+        let content_repo_node = all_nodes
+            .iter()
+            .find(|n| n.name == "ContentRepository")
+            .expect("Should find ContentRepository class");
+
+        let has_import_edge = edges.iter().any(|e| {
+            e.from_id == get_user_access_node.id
+                && e.to_id == content_repo_node.id
+                && e.kind == EdgeKind::Imports
+        });
+
+        assert!(
+            has_import_edge,
+            "get_user_access SHOULD have import edge to ContentRepository"
         );
     }
 }
