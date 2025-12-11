@@ -90,6 +90,12 @@ pub enum ToonValue {
     Table(ToonTable),
 }
 
+impl Default for ToonObject {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ToonObject {
     /// Create an empty object.
     pub fn new() -> Self {

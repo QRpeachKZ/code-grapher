@@ -132,7 +132,8 @@ impl QueryCommand {
         // Perform search (hybrid or semantic only)
         let results = if self.hybrid {
             info!("Using hybrid search (BM25 + vector)");
-            let text_store = TantivyTextStore::new(&storage_dir.join("tantivy_index"))?;
+            let text_store =
+                TantivyTextStore::open_read_only(&storage_dir.join("tantivy_index"))?;
             let mut hybrid =
                 HybridSearch::new(embedder.as_ref(), vector_store.as_ref(), &text_store);
 

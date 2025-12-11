@@ -186,7 +186,11 @@ impl IndexCommand {
             }
         };
 
-        let text_store = TantivyTextStore::new(&storage_dir.join("tantivy_index"))?;
+        // Create text store with retry logic for lock contention
+        // Retries up to 3 times with exponential backoff (1s, 2s, 4s)
+        self.debug_log("Acquiring Tantivy text index (will retry if locked)...");
+        let text_store = TantivyTextStore::try_new_with_retry(&storage_dir.join("tantivy_index"), 3)
+            .await?;
         let mut graph_store = PetGraphStore::new();
 
         // Discover files
@@ -337,7 +341,7 @@ impl IndexCommand {
 
         // Extract edges
         let pb = self.create_spinner("Extracting dependencies...");
-        for (ext, _) in &files_by_ext {
+        for ext in files_by_ext.keys() {
             if let Ok(parser) = ParserFactory::create_parser(ext) {
                 if let Ok(edges) = parser.extract_edges(&all_nodes, &file_contents) {
                     all_edges.extend(edges);
@@ -602,7 +606,7 @@ impl IndexCommand {
         pb.set_style(
             ProgressStyle::default_spinner()
                 .template("{spinner:.cyan} {msg}")
-                .unwrap(),
+                .expect("static spinner template is valid"),
         );
         pb.set_message(msg.to_string());
         pb.enable_steady_tick(std::time::Duration::from_millis(100));
@@ -615,7 +619,7 @@ impl IndexCommand {
         pb.set_style(
             ProgressStyle::default_bar()
                 .template("{prefix:.cyan} [{bar:30.cyan/dim}] {pos}/{len} {msg}")
-                .unwrap()
+                .expect("static progress template is valid")
                 .progress_chars("█▓░"),
         );
         pb.set_prefix(prefix.to_string());
@@ -1026,5 +1030,148 @@ impl IndexCommand {
         ));
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use tempfile::TempDir;
+
+    fn create_test_command(project: PathBuf) -> IndexCommand {
+        IndexCommand {
+            project,
+            force: false,
+            include_deps: false,
+            model: "bge-small".to_string(),
+            db: "lance".to_string(),
+            qdrant_url: "http://localhost:6334".to_string(),
+            llm: false,
+            debug: false,
+            verbose: false,
+        }
+    }
+
+    #[test]
+    fn test_find_changed_files() {
+        let temp_dir = TempDir::new().unwrap();
+        let cmd = create_test_command(temp_dir.path().to_path_buf());
+
+        let files = vec![
+            PathBuf::from("/test/a.py"),
+            PathBuf::from("/test/b.py"),
+            PathBuf::from("/test/c.py"),
+        ];
+
+        let mut stored = HashMap::new();
+        stored.insert(PathBuf::from("/test/a.py"), "hash1".to_string());
+        stored.insert(PathBuf::from("/test/b.py"), "hash2".to_string());
+
+        let mut current = HashMap::new();
+        current.insert(PathBuf::from("/test/a.py"), "hash1".to_string()); // unchanged
+        current.insert(PathBuf::from("/test/b.py"), "hash2_modified".to_string()); // changed
+        current.insert(PathBuf::from("/test/c.py"), "hash3".to_string()); // new
+
+        let changed = cmd.find_changed_files(&files, &stored, &current).unwrap();
+
+        assert_eq!(changed.len(), 2);
+        assert!(changed.contains(&PathBuf::from("/test/b.py")));
+        assert!(changed.contains(&PathBuf::from("/test/c.py")));
+        assert!(!changed.contains(&PathBuf::from("/test/a.py")));
+    }
+
+    #[test]
+    fn test_find_deleted_files() {
+        let temp_dir = TempDir::new().unwrap();
+        let cmd = create_test_command(temp_dir.path().to_path_buf());
+
+        let current_files = vec![
+            PathBuf::from("/test/a.py"),
+            PathBuf::from("/test/b.py"),
+        ];
+
+        let mut stored_hashes = HashMap::new();
+        stored_hashes.insert(PathBuf::from("/test/a.py"), "hash1".to_string());
+        stored_hashes.insert(PathBuf::from("/test/b.py"), "hash2".to_string());
+        stored_hashes.insert(PathBuf::from("/test/deleted.py"), "hash3".to_string());
+
+        let deleted = cmd.find_deleted_files(&current_files, &stored_hashes);
+
+        assert_eq!(deleted.len(), 1);
+        assert!(deleted.contains(&PathBuf::from("/test/deleted.py")));
+    }
+
+    #[test]
+    fn test_compute_file_hashes() {
+        let temp_dir = TempDir::new().unwrap();
+
+        // Create test files
+        let file1 = temp_dir.path().join("test1.py");
+        let file2 = temp_dir.path().join("test2.py");
+        std::fs::write(&file1, "def foo(): pass").unwrap();
+        std::fs::write(&file2, "def bar(): pass").unwrap();
+
+        let cmd = create_test_command(temp_dir.path().to_path_buf());
+        let files = vec![file1.clone(), file2.clone()];
+        let hashes = cmd.compute_file_hashes(&files).unwrap();
+
+        assert_eq!(hashes.len(), 2);
+        assert!(hashes.contains_key(&file1));
+        assert!(hashes.contains_key(&file2));
+        assert_ne!(hashes.get(&file1), hashes.get(&file2));
+    }
+
+    #[test]
+    fn test_load_save_file_hashes() {
+        let temp_dir = TempDir::new().unwrap();
+        let hash_file = temp_dir.path().join("hashes.json");
+
+        let cmd = create_test_command(temp_dir.path().to_path_buf());
+
+        let mut hashes = HashMap::new();
+        hashes.insert(PathBuf::from("/test/file.py"), "abc123".to_string());
+
+        cmd.save_file_hashes(&hash_file, &hashes).unwrap();
+        let loaded = cmd.load_file_hashes(&hash_file).unwrap();
+
+        assert_eq!(loaded, hashes);
+    }
+
+    #[test]
+    fn test_load_nonexistent_hashes() {
+        let temp_dir = TempDir::new().unwrap();
+        let nonexistent = temp_dir.path().join("nonexistent.json");
+
+        let cmd = create_test_command(temp_dir.path().to_path_buf());
+        let hashes = cmd.load_file_hashes(&nonexistent).unwrap();
+
+        assert!(hashes.is_empty());
+    }
+
+    #[test]
+    fn test_discover_supported_files() {
+        let temp_dir = TempDir::new().unwrap();
+
+        // Create test files
+        std::fs::write(temp_dir.path().join("main.py"), "# python").unwrap();
+        std::fs::write(temp_dir.path().join("lib.rs"), "// rust").unwrap();
+        std::fs::write(temp_dir.path().join("readme.md"), "# markdown").unwrap();
+        std::fs::write(temp_dir.path().join("data.json"), "{}").unwrap();
+
+        // Create excluded directory
+        let venv = temp_dir.path().join(".venv");
+        std::fs::create_dir_all(&venv).unwrap();
+        std::fs::write(venv.join("excluded.py"), "# excluded").unwrap();
+
+        let cmd = create_test_command(temp_dir.path().to_path_buf());
+        let files = cmd.discover_supported_files().unwrap();
+
+        // Should only find .py and .rs files, excluding .venv
+        assert_eq!(files.len(), 2);
+        assert!(files.iter().any(|p| p.ends_with("main.py")));
+        assert!(files.iter().any(|p| p.ends_with("lib.rs")));
+        assert!(!files.iter().any(|p| p.ends_with("readme.md")));
+        assert!(!files.iter().any(|p| p.ends_with("excluded.py")));
     }
 }

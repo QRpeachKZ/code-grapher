@@ -2,7 +2,7 @@
 
 use crate::prompt::{DescriptionPrompt, SYSTEM_PROMPT};
 use async_trait::async_trait;
-use backoff::ExponentialBackoffBuilder;
+use backon::{ExponentialBuilder, Retryable};
 use code_grapher_core::{CodeChunk, CodeGrapherError, DescriptionGenerator, LLMConfig, Result};
 use governor::{Quota, RateLimiter};
 use reqwest::Client;
@@ -134,12 +134,11 @@ impl AnthropicGenerator {
             temperature: Some(self.config.temperature),
         };
 
-        let backoff = ExponentialBackoffBuilder::default()
-            .with_max_elapsed_time(Some(Duration::from_secs(120)))
-            .with_max_interval(Duration::from_secs(30))
-            .build();
+        let backoff = ExponentialBuilder::default()
+            .with_max_delay(Duration::from_secs(30))
+            .with_max_times(10);
 
-        let response = backoff::future::retry(backoff, || async {
+        let response = (|| async {
             let resp = self
                 .client
                 .post(self.endpoint())
@@ -148,20 +147,14 @@ impl AnthropicGenerator {
                 .await
                 .map_err(|e| {
                     warn!("HTTP request failed: {}", e);
-                    backoff::Error::transient(CodeGrapherError::EmbeddingError(format!(
-                        "HTTP request failed: {}",
-                        e
-                    )))
+                    CodeGrapherError::EmbeddingError(format!("HTTP request failed: {}", e))
                 })?;
 
             let status = resp.status();
 
             if status.is_success() {
                 let api_response: AnthropicResponse = resp.json().await.map_err(|e| {
-                    backoff::Error::permanent(CodeGrapherError::EmbeddingError(format!(
-                        "Failed to parse response: {}",
-                        e
-                    )))
+                    CodeGrapherError::EmbeddingError(format!("Failed to parse response: {}", e))
                 })?;
 
                 Ok(api_response)
@@ -172,8 +165,9 @@ impl AnthropicGenerator {
                     .await
                     .unwrap_or_else(|_| "<unable to read response body>".to_string());
                 warn!("Retryable error {}: {}", status, body);
-                Err(backoff::Error::transient(CodeGrapherError::EmbeddingError(
-                    format!("API error {}: {}", status, body),
+                Err(CodeGrapherError::EmbeddingError(format!(
+                    "API error {}: {}",
+                    status, body
                 )))
             } else {
                 // Client error - don't retry
@@ -181,9 +175,19 @@ impl AnthropicGenerator {
                     .text()
                     .await
                     .unwrap_or_else(|_| "<unable to read response body>".to_string());
-                Err(backoff::Error::permanent(CodeGrapherError::EmbeddingError(
-                    format!("API error {}: {}", status, body),
+                Err(CodeGrapherError::EmbeddingError(format!(
+                    "API error {}: {}",
+                    status, body
                 )))
+            }
+        })
+        .retry(backoff)
+        .when(|e| {
+            // Only retry on transient errors (rate limit or server errors)
+            if let CodeGrapherError::EmbeddingError(msg) = e {
+                msg.contains("429") || msg.contains("50")
+            } else {
+                false
             }
         })
         .await?;

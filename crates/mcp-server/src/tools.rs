@@ -1947,7 +1947,7 @@ Example:
                 if let Some(v) = &dep.version {
                     output.push_str(&format!(" (v{})", v));
                 }
-                output.push_str("\n");
+                output.push('\n');
 
                 output.push_str(&format!("  Imports: {}\n", dep.imports.join(", ")));
 
@@ -1962,7 +1962,7 @@ Example:
                 if let Some(cid) = &dep.context7_id {
                     output.push_str(&format!("  Context7 ID: {}\n", cid));
                 }
-                output.push_str("\n");
+                output.push('\n');
             }
         }
 

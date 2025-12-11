@@ -11,7 +11,7 @@ use code_grapher_storage::QdrantVectorStore;
 use indicatif::{ProgressBar, ProgressStyle};
 use serde::Deserialize;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Instant;
@@ -30,6 +30,14 @@ struct VectorsJson {
 struct VectorEntry {
     node: CodeNode,
     embedding: Vec<f32>,
+}
+
+/// Result of reading lance JSON data
+struct LanceReadResult {
+    nodes: Vec<CodeNode>,
+    embeddings: Vec<Vec<f32>>,
+    model_name: String,
+    dimension: usize,
 }
 
 #[derive(Args)]
@@ -85,7 +93,7 @@ impl MigrateCommand {
         }
 
         // Read source data with embeddings
-        let (nodes, embeddings, model_name, dimension) = match from_backend {
+        let lance_result = match from_backend {
             VectorBackend::Lance => {
                 let pb = self.create_spinner("Reading vectors.json...");
                 let result = self.read_lance_json(&storage_dir)?;
@@ -100,17 +108,17 @@ impl MigrateCommand {
             }
         };
 
-        if nodes.is_empty() {
+        if lance_result.nodes.is_empty() {
             println!("⚠️  No nodes found in source. Nothing to migrate.");
             return Ok(());
         }
 
         println!(
             "✓ Loaded {} nodes from {} (model: {}, {} dims)",
-            nodes.len(),
+            lance_result.nodes.len(),
             from_backend,
-            model_name,
-            dimension
+            lance_result.model_name,
+            lance_result.dimension
         );
 
         // Connect to target
@@ -119,10 +127,13 @@ impl MigrateCommand {
                 let pb =
                     self.create_spinner(&format!("Connecting to Qdrant ({})...", self.qdrant_url));
 
-                let store =
-                    QdrantVectorStore::new(&self.qdrant_url, Some(&self.collection), dimension)
-                        .await
-                        .map_err(|e| anyhow::anyhow!("Failed to connect to Qdrant: {}", e))?;
+                let store = QdrantVectorStore::new(
+                    &self.qdrant_url,
+                    Some(&self.collection),
+                    lance_result.dimension,
+                )
+                .await
+                .map_err(|e| anyhow::anyhow!("Failed to connect to Qdrant: {}", e))?;
 
                 if !store.health_check().await.unwrap_or(false) {
                     pb.finish_and_clear();
@@ -146,12 +157,13 @@ impl MigrateCommand {
         };
 
         // Migrate in batches
-        let pb = self.create_progress_bar(nodes.len() as u64, "Migrating");
+        let pb = self.create_progress_bar(lance_result.nodes.len() as u64, "Migrating");
         let mut migrated = 0;
 
-        for (nodes_chunk, embeddings_chunk) in nodes
+        for (nodes_chunk, embeddings_chunk) in lance_result
+            .nodes
             .chunks(self.batch_size)
-            .zip(embeddings.chunks(self.batch_size))
+            .zip(lance_result.embeddings.chunks(self.batch_size))
         {
             target_store.upsert(nodes_chunk, embeddings_chunk).await?;
             migrated += nodes_chunk.len();
@@ -164,12 +176,12 @@ impl MigrateCommand {
         println!("\n═══════════════════════════════════════════════════════════════");
         println!(
             "✓ Migration complete: {} nodes in {:.1}s",
-            nodes.len(),
+            lance_result.nodes.len(),
             duration.as_secs_f64()
         );
         println!(
             "  {:.0} nodes/sec",
-            nodes.len() as f64 / duration.as_secs_f64()
+            lance_result.nodes.len() as f64 / duration.as_secs_f64()
         );
         println!("═══════════════════════════════════════════════════════════════");
 
@@ -177,10 +189,7 @@ impl MigrateCommand {
     }
 
     /// Read nodes and embeddings from vectors.json (Lance/JSON format)
-    fn read_lance_json(
-        &self,
-        storage_dir: &PathBuf,
-    ) -> Result<(Vec<CodeNode>, Vec<Vec<f32>>, String, usize)> {
+    fn read_lance_json(&self, storage_dir: &Path) -> Result<LanceReadResult> {
         let vectors_file = storage_dir.join("vectors.json");
         if !vectors_file.exists() {
             anyhow::bail!(
@@ -204,12 +213,12 @@ impl MigrateCommand {
             .map(|v| v.embedding.clone())
             .collect();
 
-        Ok((
+        Ok(LanceReadResult {
             nodes,
             embeddings,
-            vectors_data.model_name,
-            vectors_data.dimension,
-        ))
+            model_name: vectors_data.model_name,
+            dimension: vectors_data.dimension,
+        })
     }
 
     fn get_storage_dir(&self) -> Result<PathBuf> {
@@ -234,7 +243,7 @@ impl MigrateCommand {
         pb.set_style(
             ProgressStyle::default_spinner()
                 .template("{spinner:.cyan} {msg}")
-                .unwrap(),
+                .expect("static spinner template is valid"),
         );
         pb.set_message(msg.to_string());
         pb.enable_steady_tick(std::time::Duration::from_millis(100));
@@ -246,7 +255,7 @@ impl MigrateCommand {
         pb.set_style(
             ProgressStyle::default_bar()
                 .template("{prefix:.cyan} [{bar:30.cyan/dim}] {pos}/{len}")
-                .unwrap()
+                .expect("static progress template is valid")
                 .progress_chars("█▓░"),
         );
         pb.set_prefix(prefix.to_string());

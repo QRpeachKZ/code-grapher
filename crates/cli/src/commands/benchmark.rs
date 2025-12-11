@@ -271,7 +271,7 @@ impl BenchmarkCommand {
             // Calculate recall at different k
             if !result_ids.is_empty() && !ground_truth_ids.is_empty() {
                 let top1_in_gt =
-                    if result_ids.len() >= 1 && ground_truth_ids.contains(&result_ids[0]) {
+                    if !result_ids.is_empty() && ground_truth_ids.contains(&result_ids[0]) {
                         1.0
                     } else {
                         0.0

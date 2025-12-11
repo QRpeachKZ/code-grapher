@@ -2,7 +2,7 @@
 
 use crate::prompt::{DescriptionPrompt, SYSTEM_PROMPT};
 use async_trait::async_trait;
-use backoff::ExponentialBackoffBuilder;
+use backon::{ExponentialBuilder, Retryable};
 use code_grapher_core::{CodeChunk, CodeGrapherError, DescriptionGenerator, LLMConfig, Result};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -90,12 +90,11 @@ impl OllamaGenerator {
             },
         };
 
-        let backoff = ExponentialBackoffBuilder::default()
-            .with_max_elapsed_time(Some(Duration::from_secs(300))) // 5 min for local
-            .with_max_interval(Duration::from_secs(30))
-            .build();
+        let backoff = ExponentialBuilder::default()
+            .with_max_delay(Duration::from_secs(30))
+            .with_max_times(15); // More retries for local inference
 
-        let response = backoff::future::retry(backoff, || async {
+        let response = (|| async {
             let resp = self
                 .client
                 .post(self.generate_endpoint())
@@ -104,20 +103,17 @@ impl OllamaGenerator {
                 .await
                 .map_err(|e| {
                     warn!("HTTP request to Ollama failed: {}", e);
-                    backoff::Error::transient(CodeGrapherError::EmbeddingError(format!(
-                        "HTTP request failed: {}",
-                        e
-                    )))
+                    CodeGrapherError::EmbeddingError(format!("HTTP request failed: {}", e))
                 })?;
 
             let status = resp.status();
 
             if status.is_success() {
                 let api_response: OllamaResponse = resp.json().await.map_err(|e| {
-                    backoff::Error::permanent(CodeGrapherError::EmbeddingError(format!(
+                    CodeGrapherError::EmbeddingError(format!(
                         "Failed to parse Ollama response: {}",
                         e
-                    )))
+                    ))
                 })?;
 
                 Ok(api_response)
@@ -128,8 +124,9 @@ impl OllamaGenerator {
                     .await
                     .unwrap_or_else(|_| "<unable to read response body>".to_string());
                 warn!("Ollama server error {}: {}", status, body);
-                Err(backoff::Error::transient(CodeGrapherError::EmbeddingError(
-                    format!("Ollama error {}: {}", status, body),
+                Err(CodeGrapherError::EmbeddingError(format!(
+                    "Ollama error {}: {}",
+                    status, body
                 )))
             } else {
                 // Client error - don't retry
@@ -137,9 +134,19 @@ impl OllamaGenerator {
                     .text()
                     .await
                     .unwrap_or_else(|_| "<unable to read response body>".to_string());
-                Err(backoff::Error::permanent(CodeGrapherError::EmbeddingError(
-                    format!("Ollama error {}: {}", status, body),
+                Err(CodeGrapherError::EmbeddingError(format!(
+                    "Ollama error {}: {}",
+                    status, body
                 )))
+            }
+        })
+        .retry(backoff)
+        .when(|e| {
+            // Only retry on server errors (5xx)
+            if let CodeGrapherError::EmbeddingError(msg) = e {
+                msg.contains("50") || msg.contains("HTTP request failed")
+            } else {
+                false
             }
         })
         .await?;

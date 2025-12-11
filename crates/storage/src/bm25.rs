@@ -58,6 +58,96 @@ impl TantivyTextStore {
         Self::open_internal(index_path, true)
     }
 
+    /// Create a new Tantivy text store with retry logic for lock contention.
+    ///
+    /// If the index is locked by another process (e.g., `code-grapher serve`),
+    /// retries with exponential backoff (delays: 1s, 2s, 4s for max_retries=3).
+    /// Returns a clear error message if all retries fail.
+    ///
+    /// # Arguments
+    /// * `index_path` - Path to the Tantivy index directory
+    /// * `max_retries` - Number of retry attempts after initial failure (0 = fail after 1st attempt)
+    ///
+    /// # Example
+    /// ```ignore
+    /// // Will retry up to 3 times with 1s, 2s, 4s delays (max 16s cap)
+    /// let store = TantivyTextStore::try_new_with_retry(&path, 3).await?;
+    /// ```
+    pub async fn try_new_with_retry(index_path: &Path, max_retries: u32) -> Result<Self> {
+        use std::time::Duration;
+        use tokio::time::sleep;
+        use tracing::debug;
+
+        let path_display = index_path.display().to_string();
+        const MAX_DELAY_SECS: u64 = 16; // Cap delay at 16 seconds
+
+        for attempt in 0..=max_retries {
+            match Self::new(index_path) {
+                Ok(store) => return Ok(store),
+                Err(e) => {
+                    let is_lock_error = Self::is_lock_error(&e);
+
+                    if is_lock_error && attempt < max_retries {
+                        // Exponential backoff: 2^0=1, 2^1=2, 2^2=4, capped at MAX_DELAY_SECS
+                        let delay_secs = 2_u64.pow(attempt).min(MAX_DELAY_SECS);
+                        debug!(
+                            "Tantivy lock contention detected, attempt {}/{}",
+                            attempt + 1,
+                            max_retries
+                        );
+                        eprintln!(
+                            "⏳ Tantivy index locked, retrying in {}s... ({}/{})",
+                            delay_secs,
+                            attempt + 1,
+                            max_retries
+                        );
+                        sleep(Duration::from_secs(delay_secs)).await;
+                        continue;
+                    }
+
+                    // Final attempt failed or non-lock error
+                    if is_lock_error {
+                        return Err(Self::create_lock_error(&path_display));
+                    }
+
+                    return Err(e);
+                }
+            }
+        }
+
+        // Loop always returns, this is unreachable
+        unreachable!("Retry loop exhausted without returning")
+    }
+
+    /// Check if error is related to Tantivy index lock contention.
+    /// Uses specific error patterns from Tantivy to avoid false positives.
+    fn is_lock_error(e: &code_grapher_core::CodeGrapherError) -> bool {
+        let error_str = e.to_string();
+        // Tantivy-specific lock error patterns (avoid generic "lock" to prevent false positives)
+        error_str.contains("LockBusy")
+            || error_str.contains("Lockfile")
+            || error_str.contains("DirectoryLock")
+            || error_str.contains("acquire index lock")
+            || error_str.contains("IndexWriter")
+    }
+
+    /// Create a user-friendly error message for lock contention.
+    fn create_lock_error(path_display: &str) -> code_grapher_core::CodeGrapherError {
+        code_grapher_core::CodeGrapherError::StorageError(format!(
+            "Tantivy index is locked by another process.\n\
+             \n\
+             This typically means 'code-grapher serve' (MCP server) is running.\n\
+             \n\
+             Solutions:\n\
+             1. Stop the MCP server: pkill -f 'code-grapher serve'\n\
+             2. Wait for the other indexing process to complete\n\
+             3. Restart Claude Desktop to release stale connections\n\
+             \n\
+             Locked directory: {}",
+            path_display
+        ))
+    }
+
     /// Internal constructor with configurable read-only mode
     fn open_internal(index_path: &Path, read_only: bool) -> Result<Self> {
         // Build schema optimized for code search
