@@ -14,6 +14,9 @@ pub enum CodeGrapherError {
     #[error("Embedding model error: {0}")]
     EmbeddingError(String),
 
+    #[error("Reranking error: {0}")]
+    RerankingError(String),
+
     #[error("Storage error: {0}")]
     StorageError(String),
 

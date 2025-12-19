@@ -1,4 +1,5 @@
 pub mod download;
+pub mod http;
 pub mod model_loader;
 pub mod nomic;
 pub mod onnx;
@@ -6,6 +7,7 @@ pub mod profiles;
 pub mod tokenizer;
 
 pub use download::ModelDownloader;
+pub use http::HttpEmbedder;
 pub use model_loader::{EmbeddingModelConfig, EmbeddingModelLoader, ModelQuantization};
 pub use nomic::NomicEmbedder;
 pub use onnx::OnnxEmbedder;
@@ -216,4 +218,99 @@ async fn create_onnx_embedder(
 
     let embedder = OnnxEmbedder::new(&model_path, &tokenizer_path, embedder_config)?;
     Ok(Arc::new(embedder))
+}
+
+/// Create an embedder from EmbeddingConfig with backend support
+///
+/// Supports both local (ONNX/Candle) and HTTP backends.
+/// If HTTP backend is configured but unavailable, falls back to local if possible.
+pub async fn create_embedder_from_config(
+    config: &code_grapher_core::EmbeddingConfig,
+) -> Result<Arc<dyn Embedder>> {
+    use code_grapher_core::ModelBackend;
+
+    let backend = config.effective_backend();
+
+    match backend {
+        ModelBackend::Http {
+            url,
+            model,
+            api_key,
+            timeout_secs,
+        } => {
+            let resolved_key = api_key.as_ref().map(|k| code_grapher_core::resolve_env_var(k));
+            let dimension = config.expected_dimension();
+
+            info!(
+                "Creating HTTP embedder: url={}, model={:?}, dimension={}",
+                url,
+                model,
+                dimension
+            );
+
+            let embedder = HttpEmbedder::new(url, model, resolved_key, dimension, timeout_secs)?;
+
+            // Health check
+            match embedder.health_check().await {
+                Ok(true) => {
+                    info!("HTTP embedder health check passed");
+                    Ok(Arc::new(embedder))
+                }
+                Ok(false) => {
+                    tracing::warn!(
+                        "HTTP embedder health check failed, service may be unavailable"
+                    );
+                    // Return embedder anyway, let actual requests fail if service is down
+                    Ok(Arc::new(embedder))
+                }
+                Err(e) => {
+                    tracing::warn!("HTTP embedder health check error: {}", e);
+                    Ok(Arc::new(embedder))
+                }
+            }
+        }
+        ModelBackend::Local { model, .. } => {
+            let embedding_model = EmbeddingModel::from_str(&model)?;
+            create_embedder(embedding_model).await
+        }
+    }
+}
+
+/// Create an embedder with fallback to secondary config if primary fails
+///
+/// Useful for scenarios where HTTP backend may be unavailable and local fallback is needed.
+///
+/// # Example
+/// ```ignore
+/// let primary = EmbeddingConfig::with_http("http://localhost:8080/embed");
+/// let fallback = EmbeddingConfig::default(); // Local BGE model
+/// let embedder = create_embedder_with_fallback(&primary, &fallback).await?;
+/// ```
+pub async fn create_embedder_with_fallback(
+    primary_config: &code_grapher_core::EmbeddingConfig,
+    fallback_config: &code_grapher_core::EmbeddingConfig,
+) -> Result<Arc<dyn Embedder>> {
+    match create_embedder_from_config(primary_config).await {
+        Ok(embedder) => {
+            // For HTTP embedder, do an actual embed test to verify it works
+            if primary_config.is_http() {
+                match embedder.embed("test").await {
+                    Ok(_) => {
+                        info!("Primary HTTP embedder verified successfully");
+                        Ok(embedder)
+                    }
+                    Err(e) => {
+                        tracing::warn!("Primary HTTP embedder failed verification: {}, trying fallback", e);
+                        create_embedder_from_config(fallback_config).await
+                    }
+                }
+            } else {
+                Ok(embedder)
+            }
+        }
+        Err(e) => {
+            tracing::warn!("Primary embedder creation failed: {}, trying fallback", e);
+            create_embedder_from_config(fallback_config).await
+        }
+    }
 }

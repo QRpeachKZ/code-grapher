@@ -17,8 +17,9 @@ pub mod type_flow;
 pub use chunking::*;
 pub use comments::*;
 pub use config::{
-    CodeGrapherConfig, EmbeddingConfig, FeatureConfig, IndexingConfig, LLMConfig, LLMProvider,
-    MemoryConfig, RuntimeConfig, StorageConfig, VectorBackend,
+    resolve_env_var, CodeGrapherConfig, EmbeddingConfig, FeatureConfig, IndexingConfig, LLMConfig,
+    LLMProvider, MemoryConfig, ModelBackend, RerankerConfig, RuntimeConfig, StorageConfig,
+    VectorBackend,
 };
 pub use dependencies::*;
 pub use docstring::*;

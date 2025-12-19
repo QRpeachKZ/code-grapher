@@ -1,0 +1,124 @@
+# Example configuration for local backends (default)
+# Use this on machines with Metal/CoreML support (Apple Silicon)
+#
+# Local backends use:
+#   - ONNX Runtime with CoreML acceleration for embeddings
+#   - Candle with Metal acceleration for reranking
+# Models are automatically downloaded from HuggingFace on first use.
+
+# =============================================================================
+# Local Backend Configuration
+# =============================================================================
+
+[embedding]
+# Local backend (ONNX Runtime + CoreML)
+backend = { type = "local", model = "bge-m3", device = "auto" }
+
+# Model options:
+# - "bge-m3"    : Best quality, 1024-dim, 8192 max tokens, multilingual
+# - "bge-base"  : Balanced, 768-dim, good quality
+# - "bge-small" : Fastest, 384-dim, recommended for basic machines
+
+# Batch size (adjust based on available memory)
+batch_size = 8
+
+# Max sequence length (model-specific)
+max_sequence_length = 8192  # bge-m3: 8192, others: 512
+
+[reranker]
+# Local backend (Candle + Metal)
+backend = { type = "local", model = "bge-reranker-m3", device = "auto" }
+
+# Enable reranking
+enabled = true
+
+# Number of top results after reranking
+top_k = 10
+
+# =============================================================================
+# Runtime Configuration
+# =============================================================================
+
+[runtime]
+# Device selection: "metal", "cuda", "cpu", "auto"
+device = "auto"
+
+# Execution providers for ONNX Runtime
+execution_providers = ["CoreML", "CPU"]
+
+# Quantization: "fp32", "fp16", "int8"
+# fp16 recommended for macOS CoreML
+quantization = "fp16"
+
+# Enable Neural Engine (Apple Silicon)
+enable_neural_engine = true
+
+# =============================================================================
+# Memory Configuration
+# =============================================================================
+
+[memory]
+# Maximum model size in GB
+max_model_size_gb = 2.0
+
+# Maximum batch embeddings in memory
+max_batch_embeddings = 1000
+
+# Cache size in MB
+cache_size_mb = 4096
+
+# =============================================================================
+# Feature Configuration
+# =============================================================================
+
+[features]
+# Dense embeddings (main vectors, always enabled)
+dense_embeddings = true
+
+# Sparse embeddings (keyword-based, BGE-M3 only)
+sparse_embeddings = false
+
+# ColBERT embeddings (token-level, heavy, BGE-M3 only)
+colbert_embeddings = false
+
+# L2 normalization for cosine similarity
+normalize_embeddings = true
+
+# =============================================================================
+# Storage Configuration
+# =============================================================================
+
+[storage]
+# Vector database backend
+backend = "lance"  # "lance" (embedded) or "qdrant" (server)
+
+# Qdrant settings (if using qdrant backend)
+# qdrant_url = "http://localhost:6334"
+# qdrant_collection = "code_nodes"
+
+# =============================================================================
+# Indexing Configuration
+# =============================================================================
+
+[indexing]
+include_dependencies = false
+exclude_patterns = [
+    "node_modules/**",
+    "target/**",
+    ".git/**",
+    "__pycache__/**"
+]
+show_progress = true
+
+# =============================================================================
+# LLM Configuration (optional)
+# =============================================================================
+
+[llm]
+enabled = false  # Enable with --llm flag
+provider = "anthropic"
+model = "claude-3-haiku-20240307"
+max_tokens = 150
+temperature = 0.3
+rate_limit_rpm = 60
+min_chunk_size = 50

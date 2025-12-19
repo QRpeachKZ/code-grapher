@@ -106,6 +106,7 @@ regex = "1.10"
 
 # Testing
 tempfile = "3.10"
+wiremock = "0.6"
 
 [profile.release]
 lto = "thin"

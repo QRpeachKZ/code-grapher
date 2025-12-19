@@ -1,0 +1,101 @@
+# Example configuration for HTTP backends
+# Use this when running code-grapher in Docker or on machines without Metal/CoreML
+#
+# This config connects to embedding and reranking services running on the host machine.
+# Typical setup:
+#   1. Run TEI (Text Embeddings Inference) on host: docker run -p 8080:80 ghcr.io/huggingface/text-embeddings-inference
+#   2. Run code-grapher in Docker with this config
+#   3. Use host.docker.internal to reach host services from container
+
+# =============================================================================
+# HTTP Backend Configuration
+# =============================================================================
+
+[embedding]
+# HTTP backend for embeddings (OpenAI-compatible or TEI)
+backend = { type = "http", url = "http://host.docker.internal:8080/embed", model = "BAAI/bge-m3", api_key = "${EMBEDDING_API_KEY}" }
+
+# Required: embedding dimension (model-specific)
+# - bge-m3: 1024
+# - bge-small: 384
+# - bge-base: 768
+# - text-embedding-ada-002: 1536
+dimension = 1024
+
+# Batch size for embedding requests
+batch_size = 32
+
+# Request timeout in seconds (default: 30)
+# timeout_secs = 30
+
+[reranker]
+# HTTP backend for reranking (TEI or Cohere-compatible)
+backend = { type = "http", url = "http://host.docker.internal:8081/rerank", model = "BAAI/bge-reranker-v2-m3", api_key = "${RERANKER_API_KEY}" }
+
+# Enable reranking (improves search quality)
+enabled = true
+
+# Number of top results after reranking
+top_k = 10
+
+# =============================================================================
+# Storage Configuration
+# =============================================================================
+
+[storage]
+# Vector database backend
+backend = "qdrant"  # "lance" (embedded) or "qdrant" (server)
+
+# Qdrant connection settings
+qdrant_url = "http://qdrant:6334"  # Docker service name
+qdrant_collection = "code_nodes"
+# qdrant_api_key = "${QDRANT_API_KEY}"  # For Qdrant Cloud
+
+# =============================================================================
+# Indexing Configuration
+# =============================================================================
+
+[indexing]
+# Include dependencies from site-packages/node_modules
+include_dependencies = false
+
+# Files/directories to exclude
+exclude_patterns = [
+    "node_modules/**",
+    "target/**",
+    ".git/**",
+    "__pycache__/**",
+    "*.pyc",
+    "dist/**",
+    "build/**"
+]
+
+# Show progress during indexing
+show_progress = true
+
+# =============================================================================
+# LLM Configuration (optional, for semantic descriptions)
+# =============================================================================
+
+[llm]
+# Enable LLM-generated descriptions (requires ANTHROPIC_API_KEY)
+enabled = false
+provider = "anthropic"
+model = "claude-3-haiku-20240307"
+max_tokens = 150
+rate_limit_rpm = 60
+
+# =============================================================================
+# Environment Variables
+# =============================================================================
+#
+# Required environment variables:
+#   EMBEDDING_API_KEY    - Bearer token for embeddings API (if auth required)
+#   RERANKER_API_KEY     - Bearer token for reranker API (if auth required)
+#   QDRANT_API_KEY       - API key for Qdrant Cloud (optional)
+#   ANTHROPIC_API_KEY    - API key for LLM descriptions (optional)
+#
+# Example .env file:
+#   EMBEDDING_API_KEY=your-openai-key
+#   RERANKER_API_KEY=your-cohere-key
+#   ANTHROPIC_API_KEY=sk-ant-...

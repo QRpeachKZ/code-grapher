@@ -2,10 +2,197 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
 
+/// Backend mode for embedding and reranking models
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum ModelBackend {
+    /// Local model (ONNX Runtime / Candle)
+    Local {
+        /// Model name or path (e.g., "bge-m3", "bge-small")
+        model: String,
+        /// Device: "metal", "cuda", "cpu", "auto"
+        #[serde(default = "default_local_device")]
+        device: String,
+    },
+    /// HTTP API (OpenAI-compatible or TEI)
+    Http {
+        /// Endpoint URL (e.g., "http://localhost:8080/embed")
+        url: String,
+        /// Model name for API (optional, some APIs require it)
+        #[serde(default)]
+        model: Option<String>,
+        /// Bearer token for authorization
+        /// Supports ${ENV_VAR} syntax for environment variable substitution
+        #[serde(default)]
+        api_key: Option<String>,
+        /// Request timeout in seconds
+        #[serde(default = "default_http_timeout")]
+        timeout_secs: u64,
+    },
+}
+
+impl Default for ModelBackend {
+    fn default() -> Self {
+        ModelBackend::Local {
+            model: default_model(),
+            device: default_local_device(),
+        }
+    }
+}
+
+impl ModelBackend {
+    /// Resolve ${ENV_VAR} in api_key to actual value
+    pub fn resolve_api_key(&self) -> Option<String> {
+        match self {
+            ModelBackend::Http {
+                api_key: Some(key), ..
+            } => Some(resolve_env_var(key)),
+            _ => None,
+        }
+    }
+
+    /// Check if this is HTTP backend
+    pub fn is_http(&self) -> bool {
+        matches!(self, ModelBackend::Http { .. })
+    }
+
+    /// Check if this is local backend
+    pub fn is_local(&self) -> bool {
+        matches!(self, ModelBackend::Local { .. })
+    }
+
+    /// Get model name regardless of backend type
+    pub fn model_name(&self) -> Option<&str> {
+        match self {
+            ModelBackend::Local { model, .. } => Some(model),
+            ModelBackend::Http { model, .. } => model.as_deref(),
+        }
+    }
+
+    /// Create HTTP backend with minimal config
+    pub fn http(url: impl Into<String>) -> Self {
+        ModelBackend::Http {
+            url: url.into(),
+            model: None,
+            api_key: None,
+            timeout_secs: default_http_timeout(),
+        }
+    }
+
+    /// Create HTTP backend with full config
+    pub fn http_with_auth(
+        url: impl Into<String>,
+        model: Option<String>,
+        api_key: Option<String>,
+    ) -> Self {
+        ModelBackend::Http {
+            url: url.into(),
+            model,
+            api_key,
+            timeout_secs: default_http_timeout(),
+        }
+    }
+
+    /// Create local backend
+    pub fn local(model: impl Into<String>) -> Self {
+        ModelBackend::Local {
+            model: model.into(),
+            device: default_local_device(),
+        }
+    }
+}
+
+/// Resolve ${ENV_VAR} syntax to environment variable value
+pub fn resolve_env_var(value: &str) -> String {
+    if value.starts_with("${") && value.ends_with('}') {
+        let var_name = &value[2..value.len() - 1];
+        std::env::var(var_name).unwrap_or_else(|_| value.to_string())
+    } else {
+        value.to_string()
+    }
+}
+
+fn default_local_device() -> String {
+    #[cfg(target_os = "macos")]
+    return "metal".to_string();
+    #[cfg(not(target_os = "macos"))]
+    return "auto".to_string();
+}
+
+fn default_http_timeout() -> u64 {
+    30
+}
+
+/// Reranker configuration for result reranking
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RerankerConfig {
+    /// Backend for reranker (local Candle or HTTP)
+    #[serde(default)]
+    pub backend: ModelBackend,
+    /// Enable reranking
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Number of results to return after reranking
+    #[serde(default = "default_rerank_top_k")]
+    pub top_k: usize,
+    /// Minimum relevance score threshold (0.0 - 1.0)
+    #[serde(default)]
+    pub min_score: Option<f32>,
+}
+
+impl Default for RerankerConfig {
+    fn default() -> Self {
+        Self {
+            backend: ModelBackend::Local {
+                model: "bge-reranker-m3".to_string(),
+                device: default_local_device(),
+            },
+            enabled: true,
+            top_k: default_rerank_top_k(),
+            min_score: None,
+        }
+    }
+}
+
+impl RerankerConfig {
+    /// Create config with HTTP backend
+    pub fn with_http(url: impl Into<String>) -> Self {
+        Self {
+            backend: ModelBackend::http(url),
+            ..Default::default()
+        }
+    }
+
+    /// Create config with local backend
+    pub fn with_local(model: impl Into<String>) -> Self {
+        Self {
+            backend: ModelBackend::local(model),
+            ..Default::default()
+        }
+    }
+
+    /// Disable reranking
+    pub fn disabled() -> Self {
+        Self {
+            enabled: false,
+            ..Default::default()
+        }
+    }
+}
+
+fn default_rerank_top_k() -> usize {
+    10
+}
+
 /// Embedding configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmbeddingConfig {
+    /// Backend for embeddings (local or HTTP)
+    #[serde(default)]
+    pub backend: Option<ModelBackend>,
+
     /// Model identifier (e.g., "Xenova/bge-m3", "bge-small")
+    /// Used when backend is None (legacy config) or Local
     #[serde(default = "default_model")]
     pub model: String,
 
@@ -29,6 +216,7 @@ pub struct EmbeddingConfig {
 impl Default for EmbeddingConfig {
     fn default() -> Self {
         Self {
+            backend: None,
             model: default_model(),
             profile: None,
             dimensions: None,
@@ -39,6 +227,39 @@ impl Default for EmbeddingConfig {
 }
 
 impl EmbeddingConfig {
+    /// Get effective backend (resolves legacy model field)
+    pub fn effective_backend(&self) -> ModelBackend {
+        self.backend.clone().unwrap_or_else(|| ModelBackend::Local {
+            model: self.model.clone(),
+            device: default_local_device(),
+        })
+    }
+
+    /// Check if using HTTP backend
+    pub fn is_http(&self) -> bool {
+        self.backend.as_ref().map_or(false, |b| b.is_http())
+    }
+
+    /// Create config with HTTP backend
+    pub fn with_http(url: impl Into<String>) -> Self {
+        Self {
+            backend: Some(ModelBackend::http(url)),
+            ..Default::default()
+        }
+    }
+
+    /// Create config with HTTP backend and auth
+    pub fn with_http_auth(
+        url: impl Into<String>,
+        model: Option<String>,
+        api_key: Option<String>,
+    ) -> Self {
+        Self {
+            backend: Some(ModelBackend::http_with_auth(url, model, api_key)),
+            ..Default::default()
+        }
+    }
+
     /// Get the expected dimension for the configured model
     pub fn expected_dimension(&self) -> usize {
         if let Some(dim) = self.dimensions {
@@ -279,6 +500,10 @@ pub struct CodeGrapherConfig {
     /// Embedding configuration
     #[serde(default)]
     pub embedding: EmbeddingConfig,
+
+    /// Reranker configuration
+    #[serde(default)]
+    pub reranker: RerankerConfig,
 
     /// Runtime configuration
     #[serde(default)]
@@ -671,5 +896,121 @@ mod tests {
         #[cfg(target_os = "macos")]
         assert_eq!(config.embedding.model, "bge-m3");
         assert!(config.indexing.show_progress);
+    }
+
+    #[test]
+    fn test_model_backend_default() {
+        let backend = ModelBackend::default();
+        assert!(backend.is_local());
+        assert!(!backend.is_http());
+    }
+
+    #[test]
+    fn test_model_backend_local() {
+        let backend = ModelBackend::local("bge-m3");
+        assert!(backend.is_local());
+        assert_eq!(backend.model_name(), Some("bge-m3"));
+    }
+
+    #[test]
+    fn test_model_backend_http() {
+        let backend = ModelBackend::http("http://localhost:8080/embed");
+        assert!(backend.is_http());
+        assert!(!backend.is_local());
+        assert_eq!(backend.model_name(), None);
+    }
+
+    #[test]
+    fn test_model_backend_http_with_auth() {
+        let backend = ModelBackend::http_with_auth(
+            "http://localhost:8080/embed",
+            Some("text-embedding-ada-002".to_string()),
+            Some("sk-test123".to_string()),
+        );
+        assert!(backend.is_http());
+        assert_eq!(backend.model_name(), Some("text-embedding-ada-002"));
+        assert_eq!(backend.resolve_api_key(), Some("sk-test123".to_string()));
+    }
+
+    #[test]
+    fn test_resolve_env_var() {
+        std::env::set_var("TEST_API_KEY_12345", "secret-value");
+        assert_eq!(resolve_env_var("${TEST_API_KEY_12345}"), "secret-value");
+        assert_eq!(resolve_env_var("plain-value"), "plain-value");
+        assert_eq!(
+            resolve_env_var("${NONEXISTENT_VAR_XYZ}"),
+            "${NONEXISTENT_VAR_XYZ}"
+        );
+        std::env::remove_var("TEST_API_KEY_12345");
+    }
+
+    #[test]
+    fn test_reranker_config_default() {
+        let config = RerankerConfig::default();
+        assert!(config.enabled);
+        assert_eq!(config.top_k, 10);
+        assert!(config.backend.is_local());
+    }
+
+    #[test]
+    fn test_reranker_config_with_http() {
+        let config = RerankerConfig::with_http("http://localhost:8080/rerank");
+        assert!(config.enabled);
+        assert!(config.backend.is_http());
+    }
+
+    #[test]
+    fn test_reranker_config_disabled() {
+        let config = RerankerConfig::disabled();
+        assert!(!config.enabled);
+    }
+
+    #[test]
+    fn test_embedding_config_effective_backend() {
+        let config = EmbeddingConfig::default();
+        let backend = config.effective_backend();
+        assert!(backend.is_local());
+    }
+
+    #[test]
+    fn test_embedding_config_with_http() {
+        let config = EmbeddingConfig::with_http("http://localhost:8080/embed");
+        assert!(config.is_http());
+        let backend = config.effective_backend();
+        assert!(backend.is_http());
+    }
+
+    #[test]
+    fn test_model_backend_serde_local() {
+        let backend = ModelBackend::local("bge-m3");
+        let json = serde_json::to_string(&backend).unwrap();
+        assert!(json.contains("\"type\":\"local\""));
+        assert!(json.contains("\"model\":\"bge-m3\""));
+
+        let parsed: ModelBackend = serde_json::from_str(&json).unwrap();
+        assert!(parsed.is_local());
+        assert_eq!(parsed.model_name(), Some("bge-m3"));
+    }
+
+    #[test]
+    fn test_model_backend_serde_http() {
+        let backend = ModelBackend::http_with_auth(
+            "http://localhost:8080/embed",
+            Some("model-name".to_string()),
+            Some("api-key".to_string()),
+        );
+        let json = serde_json::to_string(&backend).unwrap();
+        assert!(json.contains("\"type\":\"http\""));
+        assert!(json.contains("\"url\":\"http://localhost:8080/embed\""));
+
+        let parsed: ModelBackend = serde_json::from_str(&json).unwrap();
+        assert!(parsed.is_http());
+    }
+
+    #[test]
+    fn test_code_grapher_config_has_reranker() {
+        let config = CodeGrapherConfig::default();
+        assert!(config.reranker.enabled);
+        assert_eq!(config.reranker.top_k, 10);
     }
 }
