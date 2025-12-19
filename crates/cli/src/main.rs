@@ -115,8 +115,10 @@ async fn main() -> Result<()> {
             // Then serve
             let serve_cmd = ServeCommand {
                 project,
+                config: None,
                 transport: "stdio".to_string(),
-                port: 3000,
+                host: None,
+                port: None,
                 model: "bge-small".to_string(),
                 legacy: false,
             };

@@ -1,7 +1,9 @@
 use anyhow::Result;
 use clap::{Args, ValueEnum};
 use code_grapher_core::{Embedder, VectorBackend, VectorStore};
-use code_grapher_embedder::{create_embedder, EmbeddingModel};
+#[cfg(feature = "local")]
+use code_grapher_embedder::create_embedder;
+use code_grapher_embedder::EmbeddingModel;
 use code_grapher_retriever::{HybridSearch, MockReranker, SemanticSearch};
 use code_grapher_storage::{LanceDbVectorStore, QdrantVectorStore, TantivyTextStore};
 use sha2::{Digest, Sha256};
@@ -381,7 +383,15 @@ impl QueryCommand {
         Ok(data_dir.join("projects").join(project_hash))
     }
 
+    #[cfg(feature = "local")]
     async fn create_embedder(&self, model: EmbeddingModel) -> Result<Arc<dyn Embedder>> {
         create_embedder(model).await.map_err(|e| anyhow::anyhow!(e))
+    }
+
+    #[cfg(not(feature = "local"))]
+    async fn create_embedder(&self, _model: EmbeddingModel) -> Result<Arc<dyn Embedder>> {
+        Err(anyhow::anyhow!(
+            "Query command requires local ML features. Build with 'cargo build --features local'."
+        ))
     }
 }

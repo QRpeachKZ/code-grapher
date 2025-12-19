@@ -10,17 +10,27 @@ repository.workspace = true
 name = "code-grapher"
 path = "src/main.rs"
 
+[features]
+default = ["local"]
+# Enable local ML models (ONNX + Candle) - excludes for Docker builds
+local = ["code-grapher-embedder/local", "code-grapher-retriever/local"]
+
 [dependencies]
 code-grapher-core = { workspace = true }
 code-grapher-parser = { workspace = true }
-code-grapher-embedder = { workspace = true }
+code-grapher-embedder = { workspace = true, default-features = false }
 code-grapher-storage = { workspace = true }
-code-grapher-retriever = { workspace = true }
+code-grapher-retriever = { workspace = true, default-features = false }
 code-grapher-mcp-server = { workspace = true }
 code-grapher-llm = { workspace = true }
 
 # Async
 tokio = { workspace = true }
+
+# HTTP server
+axum = { workspace = true }
+tower = { workspace = true }
+tower-http = { workspace = true }
 
 # CLI
 clap = { workspace = true }

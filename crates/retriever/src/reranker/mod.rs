@@ -1,16 +1,20 @@
+#[cfg(feature = "local")]
 pub mod candle;
 pub mod http;
 pub mod mock;
+#[cfg(feature = "local")]
 pub mod models;
 pub mod traits;
 
+#[cfg(feature = "local")]
 pub use candle::CandleReranker;
 pub use http::HttpReranker;
 pub use mock::MockReranker;
+#[cfg(feature = "local")]
 pub use models::{ModelConfig, ModelDownloader};
 pub use traits::Reranker;
 
-use code_grapher_core::{resolve_env_var, ModelBackend, RerankerConfig, Result};
+use code_grapher_core::{resolve_env_var, CodeGrapherError, ModelBackend, RerankerConfig, Result};
 use std::sync::Arc;
 use tracing::info;
 
@@ -18,6 +22,7 @@ use tracing::info;
 ///
 /// Supports both local (Candle) and HTTP backends.
 /// Returns None if reranking is disabled.
+/// Note: Local backend requires the "local" feature.
 pub async fn create_reranker(
     config: &RerankerConfig,
 ) -> Result<Option<Arc<dyn Reranker + Send + Sync>>> {
@@ -27,6 +32,7 @@ pub async fn create_reranker(
     }
 
     match &config.backend {
+        #[cfg(feature = "local")]
         ModelBackend::Local { model, .. } => {
             info!("Creating local Candle reranker with model: {}", model);
 
@@ -44,6 +50,12 @@ pub async fn create_reranker(
 
             let reranker = CandleReranker::with_model(model_config).await?;
             Ok(Some(Arc::new(reranker)))
+        }
+        #[cfg(not(feature = "local"))]
+        ModelBackend::Local { .. } => {
+            Err(CodeGrapherError::ConfigError(
+                "Local reranker backend requires the 'local' feature. Use HTTP backend for Docker deployments.".to_string()
+            ))
         }
         ModelBackend::Http {
             url,

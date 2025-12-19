@@ -22,9 +22,9 @@ repository = "https://github.com/QRpeachKZ/code-grapher"
 # Internal crates
 code-grapher-core = { path = "crates/core" }
 code-grapher-parser = { path = "crates/parser" }
-code-grapher-embedder = { path = "crates/embedder" }
+code-grapher-embedder = { path = "crates/embedder", default-features = false }
 code-grapher-storage = { path = "crates/storage" }
-code-grapher-retriever = { path = "crates/retriever" }
+code-grapher-retriever = { path = "crates/retriever", default-features = false }
 code-grapher-mcp-server = { path = "crates/mcp-server" }
 code-grapher-llm = { path = "crates/llm" }
 
@@ -51,6 +51,8 @@ clap = { version = "4.4", features = ["derive", "env"] }
 # Config
 figment = { version = "0.10", features = ["toml", "env"] }
 toml = "0.8"
+config = "0.14"
+dotenvy = "0.15"
 
 # IDs
 uuid = { version = "1.6", features = ["v4", "serde"] }
@@ -61,7 +63,7 @@ tree-sitter-python = "0.25"
 tree-sitter-rust = "0.24"
 
 # Embeddings
-ort = { version = "2.0.0-rc.10", features = ["download-binaries", "coreml"] }  # ONNX Runtime with CoreML
+ort = { version = "2.0.0-rc.10", features = ["download-binaries"] }  # ONNX Runtime
 tokenizers = "0.22"  # HuggingFace tokenizers
 
 # Storage
@@ -79,8 +81,8 @@ tower-http = { version = "0.6", features = ["cors", "trace"] }
 # Search
 tantivy = "0.25"
 
-# ML/Reranking (Candle with Metal for Apple Silicon)
-candle-core = { version = "0.9", features = ["metal"] }
+# ML/Reranking (Candle - Metal enabled conditionally for macOS)
+candle-core = { version = "0.9" }
 candle-nn = "0.9"
 candle-transformers = "0.9"
 hf-hub = "0.4"

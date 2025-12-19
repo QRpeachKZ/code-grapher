@@ -1,0 +1,44 @@
+# Build artifacts
+target/
+*.rs.bk
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Git
+.git/
+.gitignore
+
+# Documentation (except README)
+docs/
+*.md
+!README.md
+
+# Tests
+tests/
+*_test.rs
+
+# Local config (secrets)
+.env
+.env.local
+*.local.yml
+
+# Misc
+.DS_Store
+Thumbs.db
+
+# Docker
+Dockerfile
+docker-compose.yml
+.dockerignore
+
+# Claude/AI
+.claude/
+PHASE-*.md
+
+# Logs
+*.log
+logs/

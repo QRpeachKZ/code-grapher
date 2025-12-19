@@ -1,0 +1,54 @@
+# application.yml - code-grapher configuration
+# Copy to application.yml and customize for your environment
+
+server:
+  host: "0.0.0.0"
+  port: 3000
+
+storage:
+  backend: qdrant  # qdrant | lance
+  qdrant:
+    url: ${QDRANT_URL:-http://localhost:6333}
+    api_key: ${QDRANT_API_KEY}
+    collection_prefix: "code_grapher"
+
+embedding:
+  backend:
+    type: http  # http | local
+    url: ${EMBEDDING_URL:-http://localhost:8080/embed}
+    model: "BAAI/bge-small-en-v1.5"
+    api_key: ${EMBEDDING_API_KEY}
+  batch_size: 32
+  dimensions: 384
+
+reranker:
+  enabled: true
+  backend:
+    type: http  # http | local
+    url: ${RERANKER_URL:-http://localhost:8081/rerank}
+    model: "BAAI/bge-reranker-v2-m3"
+    api_key: ${RERANKER_API_KEY}
+  top_k: 10
+
+llm:
+  enabled: false
+  provider: ollama  # ollama | anthropic | openai
+  endpoint: ${LLM_URL:-http://localhost:11434}
+  model: "llama3.2"
+  api_key: ${LLM_API_KEY}
+  max_tokens: 150
+  temperature: 0.3
+
+indexing:
+  exclude_patterns:
+    - "node_modules/**"
+    - "target/**"
+    - ".git/**"
+    - "**/__pycache__/**"
+    - "*.pyc"
+  include_dependencies: false
+  show_progress: true
+
+logging:
+  level: info  # trace | debug | info | warn | error
+  format: pretty  # json | pretty

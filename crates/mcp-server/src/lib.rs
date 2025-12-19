@@ -1,6 +1,7 @@
 pub mod call_graph;
 pub mod dead_code;
 pub mod detail_level;
+pub mod health;
 pub mod integration_tools;
 pub mod project_manager;
 pub mod protocol;
@@ -14,6 +15,7 @@ pub mod tools;
 pub mod toon_format;
 
 pub use detail_level::DetailLevel;
+pub use health::{health_router, ComponentHealth, HealthChecker, HealthDetails, HealthResponse};
 pub use integration_tools::{
     ApiImpactReport, ConsumerInfo, IntegrationSummary, IntegrationToolRegistry, ProviderInfo,
 };

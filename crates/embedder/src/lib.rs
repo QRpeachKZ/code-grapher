@@ -1,18 +1,28 @@
-pub mod download;
 pub mod http;
-pub mod model_loader;
-pub mod nomic;
-pub mod onnx;
 pub mod profiles;
 pub mod tokenizer;
 
-pub use download::ModelDownloader;
+#[cfg(feature = "local")]
+pub mod download;
+#[cfg(feature = "local")]
+pub mod model_loader;
+#[cfg(feature = "local")]
+pub mod nomic;
+#[cfg(feature = "local")]
+pub mod onnx;
+
 pub use http::HttpEmbedder;
-pub use model_loader::{EmbeddingModelConfig, EmbeddingModelLoader, ModelQuantization};
-pub use nomic::NomicEmbedder;
-pub use onnx::OnnxEmbedder;
 pub use profiles::{EmbedderConfig, HardwareProfileExt, ModelInfo, RerankerConfig};
 pub use tokenizer::CodeTokenizer;
+
+#[cfg(feature = "local")]
+pub use download::ModelDownloader;
+#[cfg(feature = "local")]
+pub use model_loader::{EmbeddingModelConfig, EmbeddingModelLoader, ModelQuantization};
+#[cfg(feature = "local")]
+pub use nomic::NomicEmbedder;
+#[cfg(feature = "local")]
+pub use onnx::OnnxEmbedder;
 
 use code_grapher_core::{CodeGrapherError, Embedder, Result};
 use std::sync::Arc;
@@ -112,18 +122,20 @@ impl Default for EmbeddingModel {
     }
 }
 
-/// Create an embedder instance based on model type
+/// Create an embedder instance based on model type (requires "local" feature)
 ///
 /// On macOS, uses INT8 quantization by default for CoreML compatibility.
 /// This avoids ANE tensor size limits (16384 elements) and provides:
 /// - 75% smaller model size (33MB vs 133MB for bge-small)
 /// - 3x faster inference
 /// - ~99% quality retention
+#[cfg(feature = "local")]
 pub async fn create_embedder(model: EmbeddingModel) -> Result<Arc<dyn Embedder>> {
     create_embedder_with_quantization(model, None).await
 }
 
-/// Create an embedder with explicit quantization setting
+/// Create an embedder with explicit quantization setting (requires "local" feature)
+#[cfg(feature = "local")]
 pub async fn create_embedder_with_quantization(
     model: EmbeddingModel,
     quantization: Option<ModelQuantization>,
@@ -195,6 +207,7 @@ pub async fn create_embedder_with_quantization(
 }
 
 /// Helper to create ONNX embedder with common setup
+#[cfg(feature = "local")]
 async fn create_onnx_embedder(
     config: EmbeddingModelConfig,
     dimensions: usize,
@@ -224,6 +237,7 @@ async fn create_onnx_embedder(
 ///
 /// Supports both local (ONNX/Candle) and HTTP backends.
 /// If HTTP backend is configured but unavailable, falls back to local if possible.
+/// Note: Local backends require the "local" feature to be enabled.
 pub async fn create_embedder_from_config(
     config: &code_grapher_core::EmbeddingConfig,
 ) -> Result<Arc<dyn Embedder>> {
@@ -269,9 +283,16 @@ pub async fn create_embedder_from_config(
                 }
             }
         }
+        #[cfg(feature = "local")]
         ModelBackend::Local { model, .. } => {
             let embedding_model = EmbeddingModel::from_str(&model)?;
             create_embedder(embedding_model).await
+        }
+        #[cfg(not(feature = "local"))]
+        ModelBackend::Local { .. } => {
+            Err(CodeGrapherError::ConfigError(
+                "Local embedding backend requires the 'local' feature. Use HTTP backend for Docker deployments.".to_string()
+            ))
         }
     }
 }

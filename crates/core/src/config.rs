@@ -1,6 +1,10 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fmt;
+use std::path::Path;
 use std::str::FromStr;
+
+use crate::error::{CodeGrapherError, Result};
 
 /// Backend mode for embedding and reranking models
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -102,11 +106,43 @@ impl ModelBackend {
     }
 }
 
-/// Resolve ${ENV_VAR} syntax to environment variable value
+/// Resolve ${ENV_VAR} or ${ENV_VAR:-default} syntax to environment variable value.
+///
+/// Supports two syntaxes:
+/// - `${VAR}` - returns env var value, or literal `${VAR}` if not set (with warning)
+/// - `${VAR:-default}` - returns env var value, or `default` if not set
+///
+/// # Examples
+/// ```
+/// use code_grapher_core::config::resolve_env_var;
+///
+/// std::env::set_var("MY_VAR", "hello");
+/// assert_eq!(resolve_env_var("${MY_VAR}"), "hello");
+/// assert_eq!(resolve_env_var("${MY_VAR:-fallback}"), "hello");
+///
+/// std::env::remove_var("MY_VAR");
+/// assert_eq!(resolve_env_var("${MY_VAR:-fallback}"), "fallback");
+/// assert_eq!(resolve_env_var("plain-value"), "plain-value");
+/// ```
 pub fn resolve_env_var(value: &str) -> String {
     if value.starts_with("${") && value.ends_with('}') {
-        let var_name = &value[2..value.len() - 1];
-        std::env::var(var_name).unwrap_or_else(|_| value.to_string())
+        let inner = &value[2..value.len() - 1];
+
+        // Check for ${VAR:-default} syntax
+        if let Some(sep_pos) = inner.find(":-") {
+            let var_name = &inner[..sep_pos];
+            let default_value = &inner[sep_pos + 2..];
+            std::env::var(var_name).unwrap_or_else(|_| default_value.to_string())
+        } else {
+            // Simple ${VAR} syntax
+            std::env::var(inner).unwrap_or_else(|_| {
+                tracing::warn!(
+                    "Environment variable '{}' not found, using literal value",
+                    inner
+                );
+                value.to_string()
+            })
+        }
     } else {
         value.to_string()
     }
@@ -237,7 +273,7 @@ impl EmbeddingConfig {
 
     /// Check if using HTTP backend
     pub fn is_http(&self) -> bool {
-        self.backend.as_ref().map_or(false, |b| b.is_http())
+        self.backend.as_ref().is_some_and(|b| b.is_http())
     }
 
     /// Create config with HTTP backend
@@ -579,14 +615,19 @@ impl CodeGrapherConfig {
     }
 
     /// Load configuration from a specific file
-    pub fn load_from_file(path: &std::path::Path) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn load_from_file(
+        path: &std::path::Path,
+    ) -> std::result::Result<Self, Box<dyn std::error::Error>> {
         let content = std::fs::read_to_string(path)?;
         let config: Self = toml::from_str(&content)?;
         Ok(config)
     }
 
     /// Save configuration to a file
-    pub fn save_to_file(&self, path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn save_to_file(
+        &self,
+        path: &std::path::Path,
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
         let content = toml::to_string_pretty(self)?;
         std::fs::write(path, content)?;
         Ok(())
@@ -818,6 +859,344 @@ fn default_min_chunk_size() -> usize {
     50 // Skip very small chunks
 }
 
+// =============================================================================
+// AppConfig - New YAML-based configuration system (PHASE-1)
+// =============================================================================
+
+/// Server configuration for HTTP transport
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerConfig {
+    /// Host address to bind to
+    #[serde(default = "default_server_host")]
+    pub host: String,
+    /// Port to listen on
+    #[serde(default = "default_server_port")]
+    pub port: u16,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            host: default_server_host(),
+            port: default_server_port(),
+        }
+    }
+}
+
+fn default_server_host() -> String {
+    "127.0.0.1".to_string()
+}
+
+fn default_server_port() -> u16 {
+    3000
+}
+
+/// Logging configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoggingConfig {
+    /// Log level: trace, debug, info, warn, error
+    #[serde(default = "default_log_level")]
+    pub level: String,
+    /// Log format: json, pretty
+    #[serde(default = "default_log_format")]
+    pub format: String,
+}
+
+impl Default for LoggingConfig {
+    fn default() -> Self {
+        Self {
+            level: default_log_level(),
+            format: default_log_format(),
+        }
+    }
+}
+
+fn default_log_level() -> String {
+    "info".to_string()
+}
+
+fn default_log_format() -> String {
+    "pretty".to_string()
+}
+
+/// Qdrant-specific storage configuration
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QdrantConfig {
+    /// Qdrant server URL
+    #[serde(default = "default_qdrant_url")]
+    pub url: String,
+    /// Qdrant API key (optional, for cloud deployments)
+    #[serde(default)]
+    pub api_key: Option<String>,
+    /// Collection name prefix
+    #[serde(default = "default_qdrant_collection_prefix")]
+    pub collection_prefix: String,
+}
+
+impl Default for QdrantConfig {
+    fn default() -> Self {
+        Self {
+            url: default_qdrant_url(),
+            api_key: None,
+            collection_prefix: default_qdrant_collection_prefix(),
+        }
+    }
+}
+
+fn default_qdrant_collection_prefix() -> String {
+    "code_grapher".to_string()
+}
+
+/// Application configuration loaded from YAML + .env
+///
+/// Configuration priority (highest to lowest):
+/// 1. Environment variables (CODE_GRAPHER_ prefix or direct)
+/// 2. `.env` file (loaded into environment)
+/// 3. `./application.yml` (project directory)
+/// 4. `~/.config/code-grapher/application.yml` (user)
+/// 5. `/etc/code-grapher/application.yml` (system-wide)
+/// 6. Default values
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AppConfig {
+    /// Server configuration for HTTP transport
+    #[serde(default)]
+    pub server: ServerConfig,
+    /// Storage configuration
+    #[serde(default)]
+    pub storage: AppStorageConfig,
+    /// Embedding configuration
+    #[serde(default)]
+    pub embedding: EmbeddingConfig,
+    /// Reranker configuration
+    #[serde(default)]
+    pub reranker: RerankerConfig,
+    /// LLM configuration
+    #[serde(default)]
+    pub llm: Option<LLMConfig>,
+    /// Indexing configuration
+    #[serde(default)]
+    pub indexing: IndexingConfig,
+    /// Logging configuration
+    #[serde(default)]
+    pub logging: LoggingConfig,
+}
+
+/// Storage configuration for AppConfig (includes nested qdrant config)
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AppStorageConfig {
+    /// Vector database backend (qdrant or lance)
+    #[serde(default)]
+    pub backend: VectorBackend,
+    /// Qdrant-specific configuration
+    #[serde(default)]
+    pub qdrant: QdrantConfig,
+}
+
+impl AppConfig {
+    /// Load configuration with full priority chain
+    ///
+    /// Priority (highest to lowest):
+    /// 1. Environment variables
+    /// 2. .env file
+    /// 3. ./application.yml (project)
+    /// 4. ~/.config/code-grapher/application.yml (user)
+    /// 5. /etc/code-grapher/application.yml (system)
+    /// 6. Defaults
+    pub fn load() -> Result<Self> {
+        // Load .env file if present
+        if let Ok(env_path) = dotenvy::dotenv() {
+            tracing::debug!("Loaded .env from {:?}", env_path);
+        }
+
+        // Build config from multiple sources
+        let builder = config::Config::builder()
+            // System-wide config
+            .add_source(config::File::with_name("/etc/code-grapher/application").required(false))
+            // User config
+            .add_source(
+                config::File::with_name(&Self::user_config_path().to_string_lossy())
+                    .required(false),
+            )
+            // Project config
+            .add_source(config::File::with_name("application").required(false))
+            // Environment variables with CODE_GRAPHER_ prefix
+            .add_source(
+                config::Environment::with_prefix("CODE_GRAPHER")
+                    .separator("__")
+                    .try_parsing(true),
+            )
+            // Direct env vars for secrets (mapped to config paths)
+            .add_source(config::Environment::default().source(Some(Self::env_var_mappings())));
+
+        let config = builder
+            .build()
+            .map_err(|e| CodeGrapherError::ConfigError(format!("Failed to build config: {}", e)))?;
+
+        let app_config: AppConfig = config.try_deserialize().map_err(|e| {
+            CodeGrapherError::ConfigError(format!("Failed to deserialize config: {}", e))
+        })?;
+
+        Ok(app_config)
+    }
+
+    /// Load configuration from a specific YAML file
+    pub fn load_from_file(path: &Path) -> Result<Self> {
+        // Load .env next to config file
+        if let Some(parent) = path.parent() {
+            let env_path = parent.join(".env");
+            if env_path.exists() {
+                dotenvy::from_path(&env_path).ok();
+            }
+        }
+
+        let content = std::fs::read_to_string(path).map_err(|e| {
+            CodeGrapherError::ConfigError(format!("Failed to read config file: {}", e))
+        })?;
+
+        let mut config: AppConfig = serde_yaml::from_str(&content).map_err(|e| {
+            CodeGrapherError::ConfigError(format!("Failed to parse YAML config: {}", e))
+        })?;
+
+        // Apply environment variable overrides
+        config.apply_env_overrides();
+
+        Ok(config)
+    }
+
+    /// Get path to user config directory
+    fn user_config_path() -> std::path::PathBuf {
+        dirs::config_dir()
+            .unwrap_or_else(|| std::path::PathBuf::from("."))
+            .join("code-grapher")
+            .join("application.yml")
+    }
+
+    /// Environment variable to config path mappings
+    const ENV_VAR_MAPPINGS: &'static [(&'static str, &'static str)] = &[
+        ("QDRANT_URL", "storage.qdrant.url"),
+        ("QDRANT_API_KEY", "storage.qdrant.api_key"),
+        ("EMBEDDING_URL", "embedding.backend.url"),
+        ("EMBEDDING_API_KEY", "embedding.backend.api_key"),
+        ("RERANKER_URL", "reranker.backend.url"),
+        ("RERANKER_API_KEY", "reranker.backend.api_key"),
+        ("LLM_URL", "llm.endpoint"),
+        ("LLM_API_KEY", "llm.api_key"),
+    ];
+
+    /// Build environment variable mappings by checking only known variables
+    fn env_var_mappings() -> HashMap<String, String> {
+        let mut map = HashMap::new();
+
+        for (env_key, config_path) in Self::ENV_VAR_MAPPINGS {
+            if let Ok(value) = std::env::var(env_key) {
+                map.insert((*config_path).to_string(), value);
+            }
+        }
+
+        map
+    }
+
+    /// Apply environment variable overrides to config
+    fn apply_env_overrides(&mut self) {
+        // Storage overrides
+        if let Ok(url) = std::env::var("QDRANT_URL") {
+            self.storage.qdrant.url = url;
+        }
+        if let Ok(key) = std::env::var("QDRANT_API_KEY") {
+            self.storage.qdrant.api_key = Some(key);
+        }
+
+        // Embedding overrides
+        if let Ok(url) = std::env::var("EMBEDDING_URL") {
+            if let Some(ModelBackend::Http { url: ref mut u, .. }) = self.embedding.backend {
+                *u = url;
+            }
+        }
+
+        // Reranker overrides
+        if let Ok(url) = std::env::var("RERANKER_URL") {
+            if let ModelBackend::Http { url: ref mut u, .. } = self.reranker.backend {
+                *u = url;
+            }
+        }
+
+        // LLM overrides
+        if let Ok(url) = std::env::var("LLM_URL") {
+            if let Some(ref mut llm) = self.llm {
+                llm.endpoint = Some(url);
+            }
+        }
+    }
+
+    /// Validate configuration
+    pub fn validate(&self) -> Result<()> {
+        // Validate storage configuration
+        if self.storage.backend == VectorBackend::Qdrant && self.storage.qdrant.url.is_empty() {
+            return Err(CodeGrapherError::ConfigError(
+                "storage.qdrant.url is required when backend is qdrant".into(),
+            ));
+        }
+
+        // Validate embedding configuration for HTTP mode
+        if let Some(ModelBackend::Http { ref url, .. }) = self.embedding.backend {
+            if url.is_empty() {
+                return Err(CodeGrapherError::ConfigError(
+                    "embedding.backend.url is required for HTTP mode".into(),
+                ));
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Convert to legacy CodeGrapherConfig for backward compatibility
+    pub fn to_legacy_config(&self) -> CodeGrapherConfig {
+        CodeGrapherConfig {
+            embedding: self.embedding.clone(),
+            reranker: self.reranker.clone(),
+            runtime: RuntimeConfig::default(),
+            memory: MemoryConfig::default(),
+            features: FeatureConfig::default(),
+            indexing: self.indexing.clone(),
+            storage: StorageConfig {
+                backend: self.storage.backend,
+                qdrant_url: self.storage.qdrant.url.clone(),
+                qdrant_collection: self.storage.qdrant.collection_prefix.clone(),
+                qdrant_api_key: self.storage.qdrant.api_key.clone(),
+            },
+            llm: self.llm.clone().unwrap_or_default(),
+        }
+    }
+
+    /// Create example YAML configuration string
+    pub fn example_yaml() -> String {
+        let example = AppConfig::default();
+        serde_yaml::to_string(&example).unwrap_or_default()
+    }
+}
+
+/// Convert from legacy CodeGrapherConfig to AppConfig
+impl From<CodeGrapherConfig> for AppConfig {
+    fn from(old: CodeGrapherConfig) -> Self {
+        AppConfig {
+            server: ServerConfig::default(),
+            storage: AppStorageConfig {
+                backend: old.storage.backend,
+                qdrant: QdrantConfig {
+                    url: old.storage.qdrant_url,
+                    api_key: old.storage.qdrant_api_key,
+                    collection_prefix: old.storage.qdrant_collection,
+                },
+            },
+            embedding: old.embedding,
+            reranker: old.reranker,
+            llm: if old.llm.enabled { Some(old.llm) } else { None },
+            indexing: old.indexing,
+            logging: LoggingConfig::default(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -945,6 +1324,41 @@ mod tests {
     }
 
     #[test]
+    fn test_resolve_env_var_with_default() {
+        // Test ${VAR:-default} syntax with existing variable
+        std::env::set_var("TEST_VAR_WITH_DEFAULT", "actual-value");
+        assert_eq!(
+            resolve_env_var("${TEST_VAR_WITH_DEFAULT:-fallback}"),
+            "actual-value"
+        );
+        std::env::remove_var("TEST_VAR_WITH_DEFAULT");
+
+        // Test ${VAR:-default} syntax with missing variable
+        assert_eq!(
+            resolve_env_var("${MISSING_VAR_12345:-default-value}"),
+            "default-value"
+        );
+
+        // Test empty default value
+        assert_eq!(
+            resolve_env_var("${MISSING_VAR_12345:-}"),
+            ""
+        );
+
+        // Test default with special characters
+        assert_eq!(
+            resolve_env_var("${MISSING_VAR_12345:-http://localhost:6334}"),
+            "http://localhost:6334"
+        );
+
+        // Test default with multiple colons (URL-like)
+        assert_eq!(
+            resolve_env_var("${MISSING_VAR_12345:-http://user:pass@host:8080}"),
+            "http://user:pass@host:8080"
+        );
+    }
+
+    #[test]
     fn test_reranker_config_default() {
         let config = RerankerConfig::default();
         assert!(config.enabled);
@@ -1012,5 +1426,292 @@ mod tests {
         let config = CodeGrapherConfig::default();
         assert!(config.reranker.enabled);
         assert_eq!(config.reranker.top_k, 10);
+    }
+
+    // =========================================================================
+    // AppConfig tests (PHASE-1)
+    // =========================================================================
+
+    #[test]
+    fn test_server_config_default() {
+        let config = ServerConfig::default();
+        assert_eq!(config.host, "127.0.0.1");
+        assert_eq!(config.port, 3000);
+    }
+
+    #[test]
+    fn test_logging_config_default() {
+        let config = LoggingConfig::default();
+        assert_eq!(config.level, "info");
+        assert_eq!(config.format, "pretty");
+    }
+
+    #[test]
+    fn test_qdrant_config_default() {
+        let config = QdrantConfig::default();
+        assert_eq!(config.url, "http://localhost:6334");
+        assert!(config.api_key.is_none());
+        assert_eq!(config.collection_prefix, "code_grapher");
+    }
+
+    #[test]
+    fn test_app_config_default() {
+        let config = AppConfig::default();
+        assert_eq!(config.server.host, "127.0.0.1");
+        assert_eq!(config.server.port, 3000);
+        assert_eq!(config.storage.backend, VectorBackend::Qdrant);
+        assert!(config.llm.is_none());
+        assert_eq!(config.logging.level, "info");
+    }
+
+    #[test]
+    fn test_app_storage_config_default() {
+        let config = AppStorageConfig::default();
+        assert_eq!(config.backend, VectorBackend::Qdrant);
+        assert_eq!(config.qdrant.url, "http://localhost:6334");
+    }
+
+    #[test]
+    fn test_app_config_validate_qdrant_url() {
+        let mut config = AppConfig::default();
+        config.storage.backend = VectorBackend::Qdrant;
+        config.storage.qdrant.url = String::new();
+        assert!(config.validate().is_err());
+
+        config.storage.qdrant.url = "http://localhost:6334".to_string();
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn test_app_config_validate_embedding_http() {
+        let mut config = AppConfig::default();
+        config.embedding.backend = Some(ModelBackend::Http {
+            url: String::new(),
+            model: None,
+            api_key: None,
+            timeout_secs: 30,
+        });
+        assert!(config.validate().is_err());
+
+        config.embedding.backend = Some(ModelBackend::Http {
+            url: "http://localhost:8080/embed".to_string(),
+            model: None,
+            api_key: None,
+            timeout_secs: 30,
+        });
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn test_app_config_to_legacy() {
+        let mut app_config = AppConfig::default();
+        app_config.storage.qdrant.url = "http://qdrant:6334".to_string();
+        app_config.storage.qdrant.collection_prefix = "test_collection".to_string();
+
+        let legacy = app_config.to_legacy_config();
+        assert_eq!(legacy.storage.qdrant_url, "http://qdrant:6334");
+        assert_eq!(legacy.storage.qdrant_collection, "test_collection");
+        assert_eq!(legacy.storage.backend, VectorBackend::Qdrant);
+    }
+
+    #[test]
+    fn test_app_config_from_legacy() {
+        let mut legacy = CodeGrapherConfig::default();
+        legacy.storage.qdrant_url = "http://qdrant:6334".to_string();
+        legacy.storage.qdrant_collection = "my_collection".to_string();
+        legacy.llm.enabled = true;
+
+        let app_config: AppConfig = legacy.into();
+        assert_eq!(app_config.storage.qdrant.url, "http://qdrant:6334");
+        assert_eq!(app_config.storage.qdrant.collection_prefix, "my_collection");
+        assert!(app_config.llm.is_some());
+    }
+
+    #[test]
+    fn test_app_config_yaml_serialization() {
+        let config = AppConfig::default();
+        let yaml = serde_yaml::to_string(&config).unwrap();
+
+        assert!(yaml.contains("server:"));
+        assert!(yaml.contains("storage:"));
+        assert!(yaml.contains("logging:"));
+
+        // Deserialize back
+        let parsed: AppConfig = serde_yaml::from_str(&yaml).unwrap();
+        assert_eq!(parsed.server.port, config.server.port);
+    }
+
+    #[test]
+    fn test_app_config_yaml_parse_partial() {
+        let yaml = r#"
+server:
+  port: 8080
+storage:
+  backend: qdrant
+"#;
+        let config: AppConfig = serde_yaml::from_str(yaml).unwrap();
+        assert_eq!(config.server.port, 8080);
+        assert_eq!(config.server.host, "127.0.0.1"); // default
+        assert_eq!(config.storage.backend, VectorBackend::Qdrant);
+    }
+
+    #[test]
+    fn test_app_config_yaml_with_env_placeholder() {
+        let yaml = r#"
+storage:
+  backend: qdrant
+  qdrant:
+    url: "${QDRANT_URL:-http://localhost:6334}"
+    api_key: "${QDRANT_API_KEY}"
+"#;
+        // YAML parses these as literal strings
+        let config: AppConfig = serde_yaml::from_str(yaml).unwrap();
+        assert!(config.storage.qdrant.url.contains("QDRANT_URL"));
+    }
+
+    #[test]
+    fn test_app_config_example_yaml() {
+        let yaml = AppConfig::example_yaml();
+        assert!(!yaml.is_empty());
+        // Should be valid YAML
+        let _: AppConfig = serde_yaml::from_str(&yaml).unwrap();
+    }
+
+    #[test]
+    fn test_app_config_env_override() {
+        // Set env vars
+        std::env::set_var("QDRANT_URL", "http://test-qdrant:6334");
+        std::env::set_var("QDRANT_API_KEY", "test-key-123");
+
+        let mut config = AppConfig::default();
+        config.apply_env_overrides();
+
+        assert_eq!(config.storage.qdrant.url, "http://test-qdrant:6334");
+        assert_eq!(
+            config.storage.qdrant.api_key,
+            Some("test-key-123".to_string())
+        );
+
+        // Clean up
+        std::env::remove_var("QDRANT_URL");
+        std::env::remove_var("QDRANT_API_KEY");
+    }
+
+    #[test]
+    fn test_app_config_load_from_file() {
+        use std::io::Write;
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let config_path = temp_dir.path().join("application.yml");
+
+        let yaml_content = r#"
+server:
+  host: "0.0.0.0"
+  port: 8080
+storage:
+  backend: qdrant
+  qdrant:
+    url: "http://qdrant:6334"
+logging:
+  level: debug
+  format: json
+"#;
+        let mut file = std::fs::File::create(&config_path).unwrap();
+        file.write_all(yaml_content.as_bytes()).unwrap();
+
+        let config = AppConfig::load_from_file(&config_path).unwrap();
+        assert_eq!(config.server.host, "0.0.0.0");
+        assert_eq!(config.server.port, 8080);
+        assert_eq!(config.storage.backend, VectorBackend::Qdrant);
+        assert_eq!(config.storage.qdrant.url, "http://qdrant:6334");
+        assert_eq!(config.logging.level, "debug");
+        assert_eq!(config.logging.format, "json");
+    }
+
+    // =========================================================================
+    // Negative tests (error paths)
+    // =========================================================================
+
+    #[test]
+    fn test_app_config_load_from_nonexistent_file() {
+        let result = AppConfig::load_from_file(std::path::Path::new("/nonexistent/path.yml"));
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert!(format!("{}", err).contains("Failed to read config file"));
+    }
+
+    #[test]
+    fn test_app_config_load_from_invalid_yaml() {
+        use std::io::Write;
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let config_path = temp_dir.path().join("invalid.yml");
+
+        let invalid_yaml = "invalid: yaml: content: [";
+        let mut file = std::fs::File::create(&config_path).unwrap();
+        file.write_all(invalid_yaml.as_bytes()).unwrap();
+
+        let result = AppConfig::load_from_file(&config_path);
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert!(format!("{}", err).contains("Failed to parse YAML config"));
+    }
+
+    #[test]
+    fn test_app_config_yaml_unknown_field() {
+        // Unknown fields should be ignored (flexible parsing)
+        let yaml = r#"
+server:
+  port: 3000
+unknown_field: "should be ignored"
+"#;
+        let result: std::result::Result<AppConfig, _> = serde_yaml::from_str(yaml);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_app_config_yaml_wrong_type() {
+        // Wrong type for port
+        let yaml = r#"
+server:
+  port: "not a number"
+"#;
+        let result: std::result::Result<AppConfig, _> = serde_yaml::from_str(yaml);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_app_config_validate_empty_embedding_http_url() {
+        let mut config = AppConfig::default();
+        config.embedding.backend = Some(ModelBackend::Http {
+            url: "".to_string(),
+            model: None,
+            api_key: None,
+            timeout_secs: 30,
+        });
+
+        let result = config.validate();
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_app_config_validate_empty_qdrant_url() {
+        let mut config = AppConfig::default();
+        config.storage.backend = VectorBackend::Qdrant;
+        config.storage.qdrant.url = "".to_string();
+
+        let result = config.validate();
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_app_config_validate_lance_without_qdrant_url() {
+        // Lance backend doesn't require qdrant URL
+        let mut config = AppConfig::default();
+        config.storage.backend = VectorBackend::Lance;
+        config.storage.qdrant.url = "".to_string();
+
+        let result = config.validate();
+        assert!(result.is_ok());
     }
 }
