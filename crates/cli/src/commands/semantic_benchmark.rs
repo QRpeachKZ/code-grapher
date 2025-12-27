@@ -6,7 +6,9 @@
 use anyhow::Result;
 use clap::Args;
 use code_grapher_core::{CodeNode, Embedder, NodeId, NodeKind, Span};
-use code_grapher_embedder::{create_embedder, EmbeddingModel};
+#[cfg(feature = "local")]
+use code_grapher_embedder::create_embedder;
+use code_grapher_embedder::EmbeddingModel;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -82,6 +84,14 @@ pub struct SemanticBenchmarkCommand {
 
 impl SemanticBenchmarkCommand {
     pub async fn execute(&self) -> Result<()> {
+        // Check for local feature at the start
+        #[cfg(not(feature = "local"))]
+        return Err(anyhow::anyhow!(
+            "Semantic benchmark requires local ML features. Build with 'cargo build --features local'."
+        ));
+
+        #[cfg(feature = "local")]
+        {
         println!("═══════════════════════════════════════════════════════════════");
         println!("  Semantic Search Quality Benchmark");
         println!("═══════════════════════════════════════════════════════════════");
@@ -152,6 +162,7 @@ impl SemanticBenchmarkCommand {
         }
 
         Ok(())
+        } // end #[cfg(feature = "local")]
     }
 
     async fn run_benchmark(

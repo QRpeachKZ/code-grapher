@@ -20,10 +20,11 @@ async-trait = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
-# HTTP (for MCP HTTP transport)
+# HTTP (for MCP HTTP transport and health checks)
 axum = { workspace = true }
 tower = { workspace = true }
 tower-http = { workspace = true }
+reqwest = { workspace = true }
 
 # Logging
 tracing = { workspace = true }

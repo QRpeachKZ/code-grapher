@@ -16,7 +16,9 @@ pub use pipeline::{PipelineConfig, RetrievalFeedback, RetrievalPipeline, SimpleP
 pub use ranking::ResultRanker;
 pub use rerank_signals::RerankSignals;
 pub use rerank_strategy::{RerankDecision, RerankStrategy, AUTO_RERANK_THRESHOLD};
-pub use reranker::{CandleReranker, MockReranker, ModelConfig, Reranker};
+pub use reranker::{MockReranker, Reranker};
+#[cfg(feature = "local")]
+pub use reranker::{CandleReranker, ModelConfig};
 pub use semantic::SemanticSearch;
 
 // CRAG (Corrective RAG) exports

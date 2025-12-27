@@ -5,7 +5,9 @@ use code_grapher_core::{
     CodeNode, GraphStore, IntegrationLink, IntegrationRole, ProjectInfo, ProjectRegistry,
     TextStore, VectorBackend, VectorStore,
 };
-use code_grapher_embedder::{create_embedder, EmbeddingModel};
+#[cfg(feature = "local")]
+use code_grapher_embedder::create_embedder;
+use code_grapher_embedder::EmbeddingModel;
 use code_grapher_llm::create_generator;
 use code_grapher_parser::{FastApiDetector, HttpxDetector, IntegrationMatcher, PydanticExtractor};
 use code_grapher_storage::{
@@ -68,6 +70,14 @@ pub struct IndexCommand {
 
 impl IndexCommand {
     pub async fn execute(&self) -> Result<()> {
+        // Check for local feature at the start
+        #[cfg(not(feature = "local"))]
+        return Err(anyhow::anyhow!(
+            "Indexing requires local ML features. Build with 'cargo build --features local' or use pre-indexed data."
+        ));
+
+        #[cfg(feature = "local")]
+        {
         let start = Instant::now();
 
         // Show debug warning if enabled
@@ -454,6 +464,7 @@ impl IndexCommand {
         }
 
         Ok(())
+        } // end #[cfg(feature = "local")]
     }
 
     /// Log message only in debug mode

@@ -34,10 +34,11 @@ tests/fixtures/
 data/
 
 # IDE
-.claude
+.claude*
 .zed
 *.md
 !README.md
+!PHASE*.md
 
 # Claude agent system
 features.json

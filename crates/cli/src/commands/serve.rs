@@ -1,11 +1,17 @@
 use anyhow::Result;
+use axum::Router;
 use clap::Args;
+use code_grapher_core::config::AppConfig;
 use code_grapher_core::ProjectRegistry;
-use code_grapher_embedder::{create_embedder, EmbeddingModel};
-use code_grapher_mcp_server::{ProjectManager, StdioServer, ToolRegistry};
+#[cfg(feature = "local")]
+use code_grapher_embedder::create_embedder;
+use code_grapher_embedder::EmbeddingModel;
+use code_grapher_mcp_server::{health_router, HealthChecker, ProjectManager, StdioServer, ToolRegistry};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::RwLock;
+use tower_http::cors::{Any, CorsLayer};
+use tower_http::trace::TraceLayer;
 
 #[derive(Args)]
 pub struct ServeCommand {
@@ -13,13 +19,22 @@ pub struct ServeCommand {
     #[arg(long, default_value = ".")]
     pub project: PathBuf,
 
+    /// Path to configuration file (application.yml)
+    /// If not specified, searches in standard locations
+    #[arg(long, short = 'c', env = "CODE_GRAPHER_CONFIG")]
+    pub config: Option<PathBuf>,
+
     /// Transport mode: stdio | http
     #[arg(long, default_value = "stdio")]
     pub transport: String,
 
-    /// HTTP port (default: 3000)
-    #[arg(long, default_value = "3000")]
-    pub port: u16,
+    /// HTTP host to bind to (overrides config)
+    #[arg(long)]
+    pub host: Option<String>,
+
+    /// HTTP port (overrides config)
+    #[arg(long, short = 'p')]
+    pub port: Option<u16>,
 
     /// Embedding model to use (bge-small, bge-base, bge-m3, nomic-coderank)
     #[arg(long, default_value = "bge-m3")]
@@ -33,6 +48,14 @@ pub struct ServeCommand {
 
 impl ServeCommand {
     pub async fn execute(&self) -> Result<()> {
+        // Check for local feature at the start
+        #[cfg(not(feature = "local"))]
+        return Err(anyhow::anyhow!(
+            "Serve command requires local ML features. Build with 'cargo build --features local' or use HTTP transport with external embedding service."
+        ));
+
+        #[cfg(feature = "local")]
+        {
         eprintln!("Starting MCP server");
 
         // Load project registry first
@@ -158,8 +181,74 @@ impl ServeCommand {
                 server.run().await?;
             }
             "http" => {
-                eprintln!("HTTP transport not yet implemented");
-                anyhow::bail!("HTTP transport is not yet implemented in this version");
+                // Load AppConfig from file or standard locations
+                let app_config = if let Some(ref config_path) = self.config {
+                    match AppConfig::load_from_file(config_path) {
+                        Ok(config) => {
+                            eprintln!("Loaded config from {:?}", config_path);
+                            config
+                        }
+                        Err(e) => {
+                            eprintln!("Failed to load config from {:?}: {}", config_path, e);
+                            eprintln!("Using default configuration");
+                            AppConfig::default()
+                        }
+                    }
+                } else {
+                    match AppConfig::load() {
+                        Ok(config) => {
+                            eprintln!("Loaded application config");
+                            config
+                        }
+                        Err(e) => {
+                            eprintln!("Failed to load config: {}", e);
+                            eprintln!("Using default configuration");
+                            AppConfig::default()
+                        }
+                    }
+                };
+
+                // CLI flags override config values
+                let host = self.host.clone().unwrap_or(app_config.server.host.clone());
+                let port = self.port.unwrap_or(app_config.server.port);
+
+                eprintln!("Starting HTTP transport on {}:{}", host, port);
+
+                // Validate config
+                if let Err(e) = app_config.validate() {
+                    eprintln!("Warning: configuration validation failed: {}", e);
+                }
+
+                let app_config = Arc::new(app_config);
+
+                // Create health checker
+                let health_checker = Arc::new(HealthChecker::new(app_config.clone()));
+
+                // Build router with health endpoints
+                let app = Router::new()
+                    // Health endpoints: /health, /ready
+                    .merge(health_router(health_checker))
+                    // TODO: Add MCP tool endpoints in future phases
+                    // .route("/mcp/v1/tools", post(handle_tool_call))
+                    // Middleware
+                    .layer(TraceLayer::new_for_http())
+                    .layer(
+                        CorsLayer::new()
+                            .allow_origin(Any)
+                            .allow_methods(Any)
+                            .allow_headers(Any),
+                    );
+
+                // Bind and serve
+                let addr = format!("{}:{}", host, port);
+                let listener = tokio::net::TcpListener::bind(&addr).await?;
+
+                eprintln!("HTTP server listening on http://{}", addr);
+                eprintln!("Health endpoints:");
+                eprintln!("  GET http://{}:{}/health - Liveness probe", host, port);
+                eprintln!("  GET http://{}:{}/ready  - Readiness probe", host, port);
+
+                axum::serve(listener, app).await?;
             }
             _ => {
                 anyhow::bail!("Unknown transport: {}", self.transport);
@@ -167,5 +256,6 @@ impl ServeCommand {
         }
 
         Ok(())
+        } // end #[cfg(feature = "local")]
     }
 }
