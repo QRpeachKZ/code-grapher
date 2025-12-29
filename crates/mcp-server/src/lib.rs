@@ -5,6 +5,7 @@ pub mod health;
 pub mod integration_tools;
 pub mod project_manager;
 pub mod protocol;
+pub mod remote_tools;
 pub mod search_formatter;
 pub mod search_response;
 pub mod serialization;
@@ -21,6 +22,7 @@ pub use integration_tools::{
 };
 pub use project_manager::{LoadedProject, ProjectManager};
 pub use protocol::{JsonRpcRequest, JsonRpcResponse, ToolDefinition, ToolResult};
+pub use remote_tools::{is_remote_tool, RemoteToolRegistry};
 pub use search_formatter::{SearchFormatter, SearchParams};
 pub use search_response::{SearchResponse, SearchResultItem};
 pub use stdio::StdioServer;

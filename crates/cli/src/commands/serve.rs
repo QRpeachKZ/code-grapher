@@ -6,7 +6,9 @@ use code_grapher_core::ProjectRegistry;
 #[cfg(feature = "local")]
 use code_grapher_embedder::create_embedder;
 use code_grapher_embedder::EmbeddingModel;
-use code_grapher_mcp_server::{health_router, HealthChecker, ProjectManager, StdioServer, ToolRegistry};
+use code_grapher_mcp_server::{
+    health_router, HealthChecker, ProjectManager, StdioServer, ToolRegistry,
+};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -141,7 +143,6 @@ impl ServeCommand {
     /// STDIO server with full MCP support (requires local ML features)
     #[cfg(feature = "local")]
     async fn run_stdio_server(&self) -> Result<()> {
-
         // Load project registry first
         let project_registry = match ProjectRegistry::load() {
             Ok(registry) => {

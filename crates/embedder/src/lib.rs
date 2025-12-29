@@ -321,7 +321,10 @@ pub async fn create_embedder_with_fallback(
                         Ok(embedder)
                     }
                     Err(e) => {
-                        tracing::warn!("Primary HTTP embedder failed verification: {}, trying fallback", e);
+                        tracing::warn!(
+                            "Primary HTTP embedder failed verification: {}, trying fallback",
+                            e
+                        );
                         create_embedder_from_config(fallback_config).await
                     }
                 }

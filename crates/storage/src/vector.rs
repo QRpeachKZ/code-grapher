@@ -357,6 +357,9 @@ mod tests {
             file_hash: String::new(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         }
     }
 
@@ -425,6 +428,9 @@ mod tests {
             file_hash: String::new(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         }
     }
 
@@ -432,9 +438,7 @@ mod tests {
     async fn test_delete_by_file_paths() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
         let db_file = temp_dir.path().join("vectors.db");
-        let store = LanceDbVectorStore::new(&db_file, "test")
-            .await
-            .unwrap();
+        let store = LanceDbVectorStore::new(&db_file, "test").await.unwrap();
 
         // Create nodes from different files
         let node1 = create_test_node_with_file("func1", "src/file1.py");
@@ -488,9 +492,7 @@ mod tests {
     async fn test_delete_by_file_paths_multiple_files() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
         let db_file = temp_dir.path().join("vectors.db");
-        let store = LanceDbVectorStore::new(&db_file, "test")
-            .await
-            .unwrap();
+        let store = LanceDbVectorStore::new(&db_file, "test").await.unwrap();
 
         let node1 = create_test_node_with_file("func1", "src/a.py");
         let node2 = create_test_node_with_file("func2", "src/b.py");
@@ -525,9 +527,7 @@ mod tests {
     async fn test_delete_by_file_paths_empty() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
         let db_file = temp_dir.path().join("vectors.db");
-        let store = LanceDbVectorStore::new(&db_file, "test")
-            .await
-            .unwrap();
+        let store = LanceDbVectorStore::new(&db_file, "test").await.unwrap();
 
         let node = create_test_node("func1");
         let embedding = vec![0.1, 0.2, 0.3];
@@ -546,9 +546,7 @@ mod tests {
     async fn test_delete_by_file_paths_nonexistent() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
         let db_file = temp_dir.path().join("vectors.db");
-        let store = LanceDbVectorStore::new(&db_file, "test")
-            .await
-            .unwrap();
+        let store = LanceDbVectorStore::new(&db_file, "test").await.unwrap();
 
         let node = create_test_node_with_file("func1", "src/exists.py");
         let embedding = vec![0.1, 0.2, 0.3];

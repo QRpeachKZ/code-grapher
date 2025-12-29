@@ -4,7 +4,7 @@ mod parser_factory;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use commands::{
-    BenchmarkCommand, IndexCommand, MigrateCommand, ProjectsCommand, QueryCommand,
+    BenchmarkCommand, IndexCommand, MigrateCommand, ProjectsCommand, QueryCommand, RemoteCommand,
     SemanticBenchmarkCommand, ServeCommand,
 };
 use tracing_subscriber::{fmt, EnvFilter};
@@ -40,6 +40,9 @@ enum Commands {
 
     /// Migrate data between vector database backends
     Migrate(MigrateCommand),
+
+    /// Manage remote repositories
+    Remote(RemoteCommand),
 
     /// Index and start server (convenience command)
     Start {
@@ -97,6 +100,7 @@ async fn main() -> Result<()> {
         Commands::Benchmark(cmd) => cmd.execute().await,
         Commands::SemanticBenchmark(cmd) => cmd.execute().await,
         Commands::Migrate(cmd) => cmd.execute().await,
+        Commands::Remote(cmd) => cmd.execute().await,
         Commands::Start { project } => {
             // First index (use bge-small for best CoreML performance on macOS)
             let index_cmd = IndexCommand {

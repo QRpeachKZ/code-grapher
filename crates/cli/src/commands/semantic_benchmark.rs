@@ -92,76 +92,76 @@ impl SemanticBenchmarkCommand {
 
         #[cfg(feature = "local")]
         {
-        println!("═══════════════════════════════════════════════════════════════");
-        println!("  Semantic Search Quality Benchmark");
-        println!("═══════════════════════════════════════════════════════════════");
-        println!(
-            "  Model: {} | With Descriptions: {}",
-            self.model, self.with_descriptions
-        );
-        println!("═══════════════════════════════════════════════════════════════\n");
+            println!("═══════════════════════════════════════════════════════════════");
+            println!("  Semantic Search Quality Benchmark");
+            println!("═══════════════════════════════════════════════════════════════");
+            println!(
+                "  Model: {} | With Descriptions: {}",
+                self.model, self.with_descriptions
+            );
+            println!("═══════════════════════════════════════════════════════════════\n");
 
-        // Generate test data
-        println!("📊 Generating test data...");
-        let (nodes, test_cases) = Self::generate_test_data();
-        println!(
-            "   {} code nodes, {} test queries\n",
-            nodes.len(),
-            test_cases.len()
-        );
+            // Generate test data
+            println!("📊 Generating test data...");
+            let (nodes, test_cases) = Self::generate_test_data();
+            println!(
+                "   {} code nodes, {} test queries\n",
+                nodes.len(),
+                test_cases.len()
+            );
 
-        // Create embedder
-        println!("🔧 Loading embedding model: {}...", self.model);
-        let model = EmbeddingModel::from_str(&self.model)?;
-        let embedder = create_embedder(model).await?;
-        println!("   Model loaded (dim: {})\n", embedder.dimension());
+            // Create embedder
+            println!("🔧 Loading embedding model: {}...", self.model);
+            let model = EmbeddingModel::from_str(&self.model)?;
+            let embedder = create_embedder(model).await?;
+            println!("   Model loaded (dim: {})\n", embedder.dimension());
 
-        // Embed all code nodes
-        println!("🔢 Embedding code nodes...");
-        let code_texts: Vec<String> = nodes
-            .iter()
-            .map(|n| {
-                if self.with_descriptions {
-                    // Simulate LLM descriptions by using extended text
-                    Self::get_code_with_description(n)
-                } else {
-                    n.to_embedding_text()
+            // Embed all code nodes
+            println!("🔢 Embedding code nodes...");
+            let code_texts: Vec<String> = nodes
+                .iter()
+                .map(|n| {
+                    if self.with_descriptions {
+                        // Simulate LLM descriptions by using extended text
+                        Self::get_code_with_description(n)
+                    } else {
+                        n.to_embedding_text()
+                    }
+                })
+                .collect();
+
+            let code_embeddings = embedder.embed_batch(&code_texts).await?;
+            println!("   {} embeddings generated\n", code_embeddings.len());
+
+            // Run benchmark
+            println!("🔍 Running search benchmark...");
+            let result = self
+                .run_benchmark(&embedder, &nodes, &code_embeddings, &test_cases)
+                .await?;
+
+            // Output results
+            match self.output.as_str() {
+                "json" => {
+                    println!("{}", serde_json::to_string_pretty(&result)?);
                 }
-            })
-            .collect();
-
-        let code_embeddings = embedder.embed_batch(&code_texts).await?;
-        println!("   {} embeddings generated\n", code_embeddings.len());
-
-        // Run benchmark
-        println!("🔍 Running search benchmark...");
-        let result = self
-            .run_benchmark(&embedder, &nodes, &code_embeddings, &test_cases)
-            .await?;
-
-        // Output results
-        match self.output.as_str() {
-            "json" => {
-                println!("{}", serde_json::to_string_pretty(&result)?);
+                _ => {
+                    self.print_results(&result);
+                }
             }
-            _ => {
-                self.print_results(&result);
+
+            // Save results if requested
+            if let Some(ref path) = self.save {
+                let json = serde_json::to_string_pretty(&result)?;
+                std::fs::write(path, &json)?;
+                println!("\n📁 Results saved to: {}", path.display());
             }
-        }
 
-        // Save results if requested
-        if let Some(ref path) = self.save {
-            let json = serde_json::to_string_pretty(&result)?;
-            std::fs::write(path, &json)?;
-            println!("\n📁 Results saved to: {}", path.display());
-        }
+            // Compare with previous results
+            if let Some(ref path) = self.compare {
+                self.compare_results(&result, path)?;
+            }
 
-        // Compare with previous results
-        if let Some(ref path) = self.compare {
-            self.compare_results(&result, path)?;
-        }
-
-        Ok(())
+            Ok(())
         } // end #[cfg(feature = "local")]
     }
 
@@ -456,6 +456,9 @@ impl SemanticBenchmarkCommand {
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         // DISTRACTOR: Similar function name, different purpose
@@ -483,6 +486,9 @@ impl SemanticBenchmarkCommand {
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         // DISTRACTOR: Email sending (not validation)
@@ -511,6 +517,9 @@ impl SemanticBenchmarkCommand {
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         // DISTRACTOR: Email template rendering
@@ -540,6 +549,9 @@ impl SemanticBenchmarkCommand {
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         // DISTRACTOR: Email config
@@ -569,6 +581,9 @@ impl SemanticBenchmarkCommand {
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         test_cases.push(SemanticTestCase {
@@ -609,6 +624,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+                            branch_tag: code_grapher_core::BranchTag::default(),
+                            commit_sha: None,
+                            remote_url: None,
         });
 
         // DISTRACTOR: Specific exception class
@@ -637,6 +655,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         // DISTRACTOR: Error logging utility
@@ -664,6 +685,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         // DISTRACTOR: Error response formatter
@@ -692,6 +716,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         test_cases.push(SemanticTestCase {
@@ -748,6 +775,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         // DISTRACTOR: Cache clearing
@@ -776,6 +806,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         // DISTRACTOR: Cache statistics
@@ -803,6 +836,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         // DISTRACTOR: Redis connection (not TTL cache)
@@ -830,6 +866,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         test_cases.push(SemanticTestCase {
@@ -880,6 +919,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         // DISTRACTOR: JWT creation (not verification)
@@ -909,6 +951,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         // DISTRACTOR: Password hashing (not JWT)
@@ -936,6 +981,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         // DISTRACTOR: User authentication (uses JWT but not the verifier)
@@ -967,6 +1015,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         test_cases.push(SemanticTestCase {
@@ -1018,6 +1069,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         // DISTRACTOR: Database engine creation
@@ -1045,6 +1099,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         // DISTRACTOR: Raw SQL query execution
@@ -1075,6 +1132,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         test_cases.push(SemanticTestCase {
@@ -1127,6 +1187,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         // DISTRACTOR: Single item processor
@@ -1156,6 +1219,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         // DISTRACTOR: Data serialization
@@ -1183,6 +1249,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         test_cases.push(SemanticTestCase {
@@ -1240,6 +1309,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         // DISTRACTOR: Simple retry without backoff
@@ -1270,6 +1342,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         // DISTRACTOR: Circuit breaker (different pattern)
@@ -1303,6 +1378,9 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         });
 
         test_cases.push(SemanticTestCase {

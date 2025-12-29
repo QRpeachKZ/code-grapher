@@ -83,6 +83,8 @@ pub struct SearchFilters {
     pub min_line: Option<u32>,
     /// Filter by maximum line number
     pub max_line: Option<u32>,
+    /// Filter by branch tag (main, develop, local)
+    pub branch_tag: Option<String>,
 }
 
 /// Result from hybrid search
@@ -142,6 +144,11 @@ struct ChunkPayload {
     token_count: u32,
     file_hash: String,
     indexed_at: String,
+
+    // Remote indexing metadata
+    branch_tag: String,
+    commit_sha: Option<String>,
+    remote_url: Option<String>,
 }
 
 // ============================================================================
@@ -387,6 +394,7 @@ impl QdrantVectorStore {
             ("language", false),   // frequent filter
             ("node_kind", false),  // frequent filter
             ("chunk_kind", false), // occasional filter
+            ("branch_tag", false), // for filtering by branch (main/develop/local)
         ];
 
         // Create keyword indexes
@@ -595,6 +603,9 @@ impl QdrantVectorStore {
             token_count: estimate_tokens(&chunk.content),
             file_hash: node.file_hash.clone(),
             indexed_at: Utc::now().to_rfc3339(),
+            branch_tag: node.branch_tag.to_string(),
+            commit_sha: node.commit_sha.clone(),
+            remote_url: node.remote_url.clone(),
         }
     }
 
@@ -743,6 +754,9 @@ impl QdrantVectorStore {
             if let Some(ref prefix) = f.file_path_prefix {
                 // Use Match with prefix for file path filtering
                 conditions.push(Condition::matches("file_path", prefix.clone()));
+            }
+            if let Some(ref tag) = f.branch_tag {
+                conditions.push(Condition::matches("branch_tag", tag.clone()));
             }
             // Range filter for start_line would require FieldCondition with Range
             // Skipping for now - can be added if needed
@@ -934,6 +948,35 @@ impl QdrantVectorStore {
             }
             Err(_) => Ok(None),
         }
+    }
+
+    /// Search with branch tag filter
+    ///
+    /// Convenience method for searching within a specific branch tag.
+    /// This is a wrapper around `hybrid_search` that simplifies branch filtering.
+    ///
+    /// # Arguments
+    /// * `query_dense` - Dense embedding vector for the query
+    /// * `query_sparse` - Optional sparse embedding for hybrid search
+    /// * `branch_tag` - Optional branch tag to filter by (main, develop, local)
+    /// * `k` - Number of results to return
+    ///
+    /// # Returns
+    /// Vector of `HybridSearchResult` matching the query and branch filter
+    pub async fn search_with_branch(
+        &self,
+        query_dense: &[f32],
+        query_sparse: Option<&SparseEmbedding>,
+        branch_tag: Option<code_grapher_core::BranchTag>,
+        k: usize,
+    ) -> Result<Vec<HybridSearchResult>> {
+        let filters = branch_tag.map(|tag| SearchFilters {
+            branch_tag: Some(tag.to_string()),
+            ..Default::default()
+        });
+
+        self.hybrid_search(query_dense, query_sparse, k, filters)
+            .await
     }
 }
 
@@ -1359,6 +1402,9 @@ impl code_grapher_core::HybridVectorStore for QdrantVectorStore {
             if let Some(ref prefix) = f.file_path_prefix {
                 conditions.push(Condition::matches("file_path", prefix.clone()));
             }
+            if let Some(ref tag) = f.branch_tag {
+                conditions.push(Condition::matches("branch_tag", tag.clone()));
+            }
         }
 
         let filter = if conditions.is_empty() {
@@ -1519,6 +1565,9 @@ mod tests {
             file_hash: String::new(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         }
     }
 
@@ -1593,6 +1642,57 @@ mod tests {
         assert!(filters.file_path_prefix.is_none());
         assert!(filters.min_line.is_none());
         assert!(filters.max_line.is_none());
+        assert!(filters.branch_tag.is_none());
+    }
+
+    #[test]
+    fn test_search_filters_with_branch_tag() {
+        let filters = SearchFilters {
+            branch_tag: Some("main".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(filters.branch_tag, Some("main".to_string()));
+        assert!(filters.language.is_none());
+    }
+
+    #[test]
+    fn test_chunk_payload_has_branch_fields() {
+        use code_grapher_core::BranchTag;
+
+        let mut node = create_test_node("test_func");
+        node.branch_tag = BranchTag::Main;
+        node.commit_sha = Some("abc123".to_string());
+        node.remote_url = Some("https://github.com/test/repo".to_string());
+        node.chunks.push(code_grapher_core::chunking::CodeChunk {
+            content: "def test_func(): pass".to_string(),
+            span: Span {
+                start_byte: 0,
+                end_byte: 21,
+                start_line: 1,
+                end_line: 1,
+            },
+            kind: code_grapher_core::chunking::ChunkType::Definition,
+            parent_id: node.id,
+            llm_description: None,
+            context: None,
+        });
+
+        let payload =
+            QdrantVectorStore::chunk_to_payload(&node.chunks[0], &node, "test_project", 0);
+
+        assert_eq!(payload.branch_tag, "main");
+        assert_eq!(payload.commit_sha, Some("abc123".to_string()));
+        assert_eq!(
+            payload.remote_url,
+            Some("https://github.com/test/repo".to_string())
+        );
+    }
+
+    #[test]
+    fn test_chunk_payload_default_branch_tag() {
+        let node = create_test_node("test_func");
+        // Default BranchTag is Local (via Default trait)
+        assert_eq!(node.branch_tag, code_grapher_core::BranchTag::default());
     }
 
     #[test]

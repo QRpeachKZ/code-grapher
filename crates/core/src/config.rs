@@ -947,6 +947,159 @@ fn default_qdrant_collection_prefix() -> String {
     "code_grapher".to_string()
 }
 
+/// Git provider configuration for remote repository access
+///
+/// Supports GitHub, GitLab, and Bitbucket with token-based authentication.
+/// Tokens can be specified directly or via `${ENV_VAR}` syntax.
+///
+/// # Security
+/// Tokens are redacted in Debug output to prevent accidental exposure in logs.
+#[derive(Clone, Serialize, Deserialize, Default)]
+pub struct GitConfig {
+    /// GitHub Personal Access Token
+    /// Supports `${ENV_VAR}` syntax: `${GITHUB_TOKEN}`
+    #[serde(default)]
+    pub github_token: Option<String>,
+    /// GitHub API URL (for GitHub Enterprise)
+    /// Default: https://api.github.com
+    #[serde(default)]
+    pub github_url: Option<String>,
+    /// GitLab Personal Access Token
+    /// Supports `${ENV_VAR}` syntax: `${GITLAB_TOKEN}`
+    #[serde(default)]
+    pub gitlab_token: Option<String>,
+    /// GitLab API URL (for self-hosted GitLab)
+    /// Default: https://gitlab.com
+    #[serde(default)]
+    pub gitlab_url: Option<String>,
+    /// Bitbucket username
+    #[serde(default)]
+    pub bitbucket_username: Option<String>,
+    /// Bitbucket App Password
+    /// Supports `${ENV_VAR}` syntax: `${BITBUCKET_APP_PASSWORD}`
+    #[serde(default)]
+    pub bitbucket_app_password: Option<String>,
+    /// Bitbucket API URL (for Bitbucket Server)
+    /// Default: https://api.bitbucket.org/2.0
+    #[serde(default)]
+    pub bitbucket_url: Option<String>,
+}
+
+impl GitConfig {
+    /// Resolve all tokens by expanding `${ENV_VAR}` syntax
+    pub fn resolve_tokens(&self) -> Self {
+        Self {
+            github_token: self.github_token.as_ref().map(|t| resolve_env_var(t)),
+            github_url: self.github_url.clone(),
+            gitlab_token: self.gitlab_token.as_ref().map(|t| resolve_env_var(t)),
+            gitlab_url: self.gitlab_url.clone(),
+            bitbucket_username: self.bitbucket_username.clone(),
+            bitbucket_app_password: self
+                .bitbucket_app_password
+                .as_ref()
+                .map(|t| resolve_env_var(t)),
+            bitbucket_url: self.bitbucket_url.clone(),
+        }
+    }
+
+    /// Check if GitHub is configured
+    pub fn has_github(&self) -> bool {
+        self.github_token.is_some()
+            || std::env::var("GITHUB_TOKEN").is_ok()
+            || std::env::var("GH_TOKEN").is_ok()
+    }
+
+    /// Check if GitLab is configured
+    pub fn has_gitlab(&self) -> bool {
+        self.gitlab_token.is_some() || std::env::var("GITLAB_TOKEN").is_ok()
+    }
+
+    /// Check if Bitbucket is configured
+    pub fn has_bitbucket(&self) -> bool {
+        (self.bitbucket_username.is_some() || std::env::var("BITBUCKET_USERNAME").is_ok())
+            && (self.bitbucket_app_password.is_some()
+                || std::env::var("BITBUCKET_APP_PASSWORD").is_ok())
+    }
+
+    /// Get resolved GitHub token (from config or env)
+    pub fn get_github_token(&self) -> Option<String> {
+        self.github_token
+            .as_ref()
+            .map(|t| resolve_env_var(t))
+            .or_else(|| std::env::var("GITHUB_TOKEN").ok())
+            .or_else(|| std::env::var("GH_TOKEN").ok())
+    }
+
+    /// Get resolved GitLab token (from config or env)
+    pub fn get_gitlab_token(&self) -> Option<String> {
+        self.gitlab_token
+            .as_ref()
+            .map(|t| resolve_env_var(t))
+            .or_else(|| std::env::var("GITLAB_TOKEN").ok())
+    }
+
+    /// Get resolved Bitbucket credentials (from config or env)
+    pub fn get_bitbucket_credentials(&self) -> Option<(String, String)> {
+        let username = self
+            .bitbucket_username
+            .clone()
+            .or_else(|| std::env::var("BITBUCKET_USERNAME").ok())?;
+
+        let password = self
+            .bitbucket_app_password
+            .as_ref()
+            .map(|t| resolve_env_var(t))
+            .or_else(|| std::env::var("BITBUCKET_APP_PASSWORD").ok())?;
+
+        Some((username, password))
+    }
+
+    /// Get GitHub API URL (defaults to api.github.com)
+    pub fn get_github_url(&self) -> Option<String> {
+        self.github_url
+            .clone()
+            .or_else(|| std::env::var("GITHUB_API_URL").ok())
+    }
+
+    /// Get GitLab API URL (defaults to gitlab.com)
+    pub fn get_gitlab_url(&self) -> Option<String> {
+        self.gitlab_url
+            .clone()
+            .or_else(|| std::env::var("GITLAB_URL").ok())
+    }
+
+    /// Get Bitbucket API URL (defaults to api.bitbucket.org/2.0)
+    pub fn get_bitbucket_url(&self) -> Option<String> {
+        self.bitbucket_url
+            .clone()
+            .or_else(|| std::env::var("BITBUCKET_URL").ok())
+    }
+}
+
+// Custom Debug implementation to redact sensitive tokens in log output
+impl fmt::Debug for GitConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GitConfig")
+            .field(
+                "github_token",
+                &self.github_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("github_url", &self.github_url)
+            .field(
+                "gitlab_token",
+                &self.gitlab_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("gitlab_url", &self.gitlab_url)
+            .field("bitbucket_username", &self.bitbucket_username)
+            .field(
+                "bitbucket_app_password",
+                &self.bitbucket_app_password.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("bitbucket_url", &self.bitbucket_url)
+            .finish()
+    }
+}
+
 /// Application configuration loaded from YAML + .env
 ///
 /// Configuration priority (highest to lowest):
@@ -979,6 +1132,9 @@ pub struct AppConfig {
     /// Logging configuration
     #[serde(default)]
     pub logging: LoggingConfig,
+    /// Git provider configuration for remote repository access
+    #[serde(default)]
+    pub git: GitConfig,
 }
 
 /// Storage configuration for AppConfig (includes nested qdrant config)
@@ -1081,6 +1237,15 @@ impl AppConfig {
         ("RERANKER_API_KEY", "reranker.backend.api_key"),
         ("LLM_URL", "llm.endpoint"),
         ("LLM_API_KEY", "llm.api_key"),
+        // Git provider credentials
+        ("GITHUB_TOKEN", "git.github_token"),
+        ("GH_TOKEN", "git.github_token"),
+        ("GITHUB_API_URL", "git.github_url"),
+        ("GITLAB_TOKEN", "git.gitlab_token"),
+        ("GITLAB_URL", "git.gitlab_url"),
+        ("BITBUCKET_USERNAME", "git.bitbucket_username"),
+        ("BITBUCKET_APP_PASSWORD", "git.bitbucket_app_password"),
+        ("BITBUCKET_URL", "git.bitbucket_url"),
     ];
 
     /// Build environment variable mappings by checking only known variables
@@ -1125,6 +1290,31 @@ impl AppConfig {
             if let Some(ref mut llm) = self.llm {
                 llm.endpoint = Some(url);
             }
+        }
+
+        // Git provider overrides
+        if let Ok(token) = std::env::var("GITHUB_TOKEN") {
+            self.git.github_token = Some(token);
+        } else if let Ok(token) = std::env::var("GH_TOKEN") {
+            self.git.github_token = Some(token);
+        }
+        if let Ok(url) = std::env::var("GITHUB_API_URL") {
+            self.git.github_url = Some(url);
+        }
+        if let Ok(token) = std::env::var("GITLAB_TOKEN") {
+            self.git.gitlab_token = Some(token);
+        }
+        if let Ok(url) = std::env::var("GITLAB_URL") {
+            self.git.gitlab_url = Some(url);
+        }
+        if let Ok(username) = std::env::var("BITBUCKET_USERNAME") {
+            self.git.bitbucket_username = Some(username);
+        }
+        if let Ok(password) = std::env::var("BITBUCKET_APP_PASSWORD") {
+            self.git.bitbucket_app_password = Some(password);
+        }
+        if let Ok(url) = std::env::var("BITBUCKET_URL") {
+            self.git.bitbucket_url = Some(url);
         }
     }
 
@@ -1193,6 +1383,7 @@ impl From<CodeGrapherConfig> for AppConfig {
             llm: if old.llm.enabled { Some(old.llm) } else { None },
             indexing: old.indexing,
             logging: LoggingConfig::default(),
+            git: GitConfig::default(),
         }
     }
 }
@@ -1340,10 +1531,7 @@ mod tests {
         );
 
         // Test empty default value
-        assert_eq!(
-            resolve_env_var("${MISSING_VAR_12345:-}"),
-            ""
-        );
+        assert_eq!(resolve_env_var("${MISSING_VAR_12345:-}"), "");
 
         // Test default with special characters
         assert_eq!(
@@ -1713,5 +1901,271 @@ server:
 
         let result = config.validate();
         assert!(result.is_ok());
+    }
+
+    // =========================================================================
+    // GitConfig tests (PHASE-2 Step 9)
+    // =========================================================================
+
+    #[test]
+    fn test_git_config_default() {
+        let config = GitConfig::default();
+        assert!(config.github_token.is_none());
+        assert!(config.github_url.is_none());
+        assert!(config.gitlab_token.is_none());
+        assert!(config.gitlab_url.is_none());
+        assert!(config.bitbucket_username.is_none());
+        assert!(config.bitbucket_app_password.is_none());
+        assert!(config.bitbucket_url.is_none());
+    }
+
+    #[test]
+    fn test_git_config_has_github() {
+        let mut config = GitConfig::default();
+        assert!(!config.has_github());
+
+        config.github_token = Some("ghp_test".to_string());
+        assert!(config.has_github());
+    }
+
+    #[test]
+    fn test_git_config_has_github_from_env() {
+        // Clean up any existing env vars
+        std::env::remove_var("GITHUB_TOKEN");
+        std::env::remove_var("GH_TOKEN");
+
+        let config = GitConfig::default();
+        assert!(!config.has_github());
+
+        std::env::set_var("GITHUB_TOKEN", "ghp_test");
+        assert!(config.has_github());
+
+        std::env::remove_var("GITHUB_TOKEN");
+        std::env::set_var("GH_TOKEN", "ghp_test");
+        assert!(config.has_github());
+
+        // Cleanup
+        std::env::remove_var("GH_TOKEN");
+    }
+
+    #[test]
+    fn test_git_config_has_gitlab() {
+        let mut config = GitConfig::default();
+        assert!(!config.has_gitlab());
+
+        config.gitlab_token = Some("glpat-test".to_string());
+        assert!(config.has_gitlab());
+    }
+
+    #[test]
+    fn test_git_config_has_bitbucket() {
+        let mut config = GitConfig::default();
+        assert!(!config.has_bitbucket());
+
+        // Only username is not enough
+        config.bitbucket_username = Some("user".to_string());
+        assert!(!config.has_bitbucket());
+
+        // Need both username and password
+        config.bitbucket_app_password = Some("app_pass".to_string());
+        assert!(config.has_bitbucket());
+    }
+
+    #[test]
+    fn test_git_config_get_github_token() {
+        // Clean env
+        std::env::remove_var("GITHUB_TOKEN");
+        std::env::remove_var("GH_TOKEN");
+
+        let mut config = GitConfig::default();
+        assert!(config.get_github_token().is_none());
+
+        // Config takes priority
+        config.github_token = Some("config_token".to_string());
+        assert_eq!(config.get_github_token(), Some("config_token".to_string()));
+
+        // Env var fallback
+        config.github_token = None;
+        std::env::set_var("GITHUB_TOKEN", "env_token");
+        assert_eq!(config.get_github_token(), Some("env_token".to_string()));
+
+        std::env::remove_var("GITHUB_TOKEN");
+    }
+
+    #[test]
+    fn test_git_config_resolve_tokens() {
+        std::env::set_var("TEST_GH_TOKEN_12345", "resolved_token");
+
+        let config = GitConfig {
+            github_token: Some("${TEST_GH_TOKEN_12345}".to_string()),
+            github_url: Some("https://github.mycompany.com".to_string()),
+            gitlab_token: Some("plain_token".to_string()),
+            gitlab_url: None,
+            bitbucket_username: Some("user".to_string()),
+            bitbucket_app_password: Some("${TEST_GH_TOKEN_12345}".to_string()),
+            bitbucket_url: None,
+        };
+
+        let resolved = config.resolve_tokens();
+        assert_eq!(resolved.github_token, Some("resolved_token".to_string()));
+        assert_eq!(
+            resolved.github_url,
+            Some("https://github.mycompany.com".to_string())
+        );
+        assert_eq!(resolved.gitlab_token, Some("plain_token".to_string()));
+        assert_eq!(
+            resolved.bitbucket_app_password,
+            Some("resolved_token".to_string())
+        );
+
+        std::env::remove_var("TEST_GH_TOKEN_12345");
+    }
+
+    #[test]
+    fn test_git_config_get_bitbucket_credentials() {
+        let mut config = GitConfig::default();
+        assert!(config.get_bitbucket_credentials().is_none());
+
+        config.bitbucket_username = Some("user".to_string());
+        assert!(config.get_bitbucket_credentials().is_none());
+
+        config.bitbucket_app_password = Some("pass".to_string());
+        let creds = config.get_bitbucket_credentials();
+        assert!(creds.is_some());
+        let (user, pass) = creds.unwrap();
+        assert_eq!(user, "user");
+        assert_eq!(pass, "pass");
+    }
+
+    #[test]
+    fn test_git_config_yaml_serialization() {
+        let config = GitConfig {
+            github_token: Some("ghp_xxx".to_string()),
+            github_url: Some("https://api.github.com".to_string()),
+            gitlab_token: None,
+            gitlab_url: None,
+            bitbucket_username: Some("user".to_string()),
+            bitbucket_app_password: Some("pass".to_string()),
+            bitbucket_url: None,
+        };
+
+        let yaml = serde_yaml::to_string(&config).unwrap();
+        assert!(yaml.contains("github_token"));
+        assert!(yaml.contains("ghp_xxx"));
+        assert!(yaml.contains("bitbucket_username"));
+
+        let parsed: GitConfig = serde_yaml::from_str(&yaml).unwrap();
+        assert_eq!(parsed.github_token, Some("ghp_xxx".to_string()));
+        assert_eq!(parsed.bitbucket_username, Some("user".to_string()));
+    }
+
+    #[test]
+    fn test_git_config_debug_redacts_tokens() {
+        let config = GitConfig {
+            github_token: Some("ghp_secret_token".to_string()),
+            github_url: Some("https://api.github.com".to_string()),
+            gitlab_token: Some("glpat_secret_token".to_string()),
+            gitlab_url: None,
+            bitbucket_username: Some("user".to_string()),
+            bitbucket_app_password: Some("secret_password".to_string()),
+            bitbucket_url: None,
+        };
+
+        let debug_output = format!("{:?}", config);
+
+        // Tokens should be redacted
+        assert!(
+            !debug_output.contains("ghp_secret_token"),
+            "GitHub token should be redacted"
+        );
+        assert!(
+            !debug_output.contains("glpat_secret_token"),
+            "GitLab token should be redacted"
+        );
+        assert!(
+            !debug_output.contains("secret_password"),
+            "Bitbucket password should be redacted"
+        );
+
+        // REDACTED placeholder should be present
+        assert!(
+            debug_output.contains("[REDACTED]"),
+            "Debug output should contain [REDACTED] placeholder"
+        );
+
+        // Non-sensitive fields should be visible
+        assert!(
+            debug_output.contains("https://api.github.com"),
+            "GitHub URL should be visible"
+        );
+        assert!(
+            debug_output.contains("user"),
+            "Bitbucket username should be visible"
+        );
+    }
+
+    #[test]
+    fn test_app_config_with_git() {
+        let yaml = r#"
+server:
+  port: 3000
+git:
+  github_token: ghp_test
+  gitlab_token: glpat_test
+"#;
+        let config: AppConfig = serde_yaml::from_str(yaml).unwrap();
+        assert_eq!(config.git.github_token, Some("ghp_test".to_string()));
+        assert_eq!(config.git.gitlab_token, Some("glpat_test".to_string()));
+        assert!(config.git.has_github());
+        assert!(config.git.has_gitlab());
+    }
+
+    #[test]
+    fn test_app_config_git_env_override() {
+        // These tests modify shared env vars, so we use unique test values
+        // Clean up to avoid interference from other tests
+        std::env::remove_var("GITHUB_TOKEN");
+        std::env::remove_var("GH_TOKEN");
+        std::env::remove_var("GITLAB_TOKEN");
+
+        std::env::set_var("GITHUB_TOKEN", "env_gh_token_unique_123");
+        std::env::set_var("GITLAB_TOKEN", "env_gl_token_unique_123");
+
+        let mut config = AppConfig::default();
+        config.apply_env_overrides();
+
+        assert_eq!(
+            config.git.github_token,
+            Some("env_gh_token_unique_123".to_string())
+        );
+        assert_eq!(
+            config.git.gitlab_token,
+            Some("env_gl_token_unique_123".to_string())
+        );
+
+        // Cleanup
+        std::env::remove_var("GITHUB_TOKEN");
+        std::env::remove_var("GITLAB_TOKEN");
+    }
+
+    #[test]
+    fn test_app_config_git_gh_token_fallback() {
+        // Test GH_TOKEN as fallback for GITHUB_TOKEN
+        // Clean up BOTH vars to ensure proper fallback test
+        std::env::remove_var("GITHUB_TOKEN");
+        std::env::remove_var("GH_TOKEN");
+
+        std::env::set_var("GH_TOKEN", "gh_cli_token_unique_456");
+
+        let mut config = AppConfig::default();
+        config.apply_env_overrides();
+
+        // Since GITHUB_TOKEN is not set, should fallback to GH_TOKEN
+        assert_eq!(
+            config.git.github_token,
+            Some("gh_cli_token_unique_456".to_string())
+        );
+
+        std::env::remove_var("GH_TOKEN");
     }
 }

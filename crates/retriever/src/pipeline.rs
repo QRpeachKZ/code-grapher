@@ -342,6 +342,9 @@ mod tests {
                 file_hash: String::new(),
                 comments: None,
                 chunks: Vec::new(),
+                branch_tag: code_grapher_core::BranchTag::default(),
+                commit_sha: None,
+                remote_url: None,
             },
             score,
         }

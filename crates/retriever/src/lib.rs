@@ -16,13 +16,13 @@ pub use pipeline::{PipelineConfig, RetrievalFeedback, RetrievalPipeline, SimpleP
 pub use ranking::ResultRanker;
 pub use rerank_signals::RerankSignals;
 pub use rerank_strategy::{RerankDecision, RerankStrategy, AUTO_RERANK_THRESHOLD};
-pub use reranker::{MockReranker, Reranker};
 #[cfg(feature = "local")]
 pub use reranker::{CandleReranker, ModelConfig};
+pub use reranker::{MockReranker, Reranker};
 pub use semantic::SemanticSearch;
 
 // CRAG (Corrective RAG) exports
 pub use crag::{
-    CragConfig, CragCorrector, CragMetadata, CragResult, CragValidator, CorrectiveAction,
+    CorrectiveAction, CragConfig, CragCorrector, CragMetadata, CragResult, CragValidator,
     QueryRefiner, Retriever as CragRetriever, ValidationMethod, ValidationStatus,
 };

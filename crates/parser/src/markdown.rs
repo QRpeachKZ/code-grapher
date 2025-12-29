@@ -66,6 +66,9 @@ impl MarkdownParser {
             file_hash: Self::compute_hash(content),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         })
     }
 

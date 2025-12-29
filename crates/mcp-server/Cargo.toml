@@ -11,6 +11,7 @@ code-grapher-core = { workspace = true }
 code-grapher-retriever = { workspace = true }
 code-grapher-storage = { workspace = true }
 code-grapher-embedder = { workspace = true }
+code-grapher-git-provider = { workspace = true }
 
 # Async
 tokio = { workspace = true }
@@ -37,3 +38,9 @@ regex = { workspace = true }
 # Pattern matching
 glob = { workspace = true }
 uuid = { workspace = true }
+
+# Config directories
+directories = "5.0"
+
+# URL parsing
+url = "2.5"

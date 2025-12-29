@@ -9,6 +9,7 @@ members = [
     "crates/mcp-server",
     "crates/llm",
     "crates/cli",
+    "crates/git-provider",
 ]
 
 [workspace.package]
@@ -27,6 +28,7 @@ code-grapher-storage = { path = "crates/storage" }
 code-grapher-retriever = { path = "crates/retriever", default-features = false }
 code-grapher-mcp-server = { path = "crates/mcp-server" }
 code-grapher-llm = { path = "crates/llm" }
+code-grapher-git-provider = { path = "crates/git-provider" }
 
 # Async
 tokio = { version = "1.35", features = ["full"] }
@@ -98,6 +100,7 @@ directories = "6.0"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "6.0"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+url = "2.5"
 
 # Markdown parsing (Phase 2)
 pulldown-cmark = "0.13"

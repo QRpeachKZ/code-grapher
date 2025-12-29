@@ -78,392 +78,401 @@ impl IndexCommand {
 
         #[cfg(feature = "local")]
         {
-        let start = Instant::now();
+            let start = Instant::now();
 
-        // Show debug warning if enabled
-        if self.debug || self.verbose {
-            eprintln!("⚠️  Debug mode enabled - this will generate a lot of output tokens!");
-            eprintln!("   Consider disabling --debug for LLM context efficiency.\n");
-        }
-
-        // Get project name for display
-        let project_name = self
-            .project
-            .canonicalize()
-            .ok()
-            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
-            .unwrap_or_else(|| ".".to_string());
-
-        println!("📦 Indexing: {}", project_name);
-
-        // Parse embedding model
-        let embedding_model = EmbeddingModel::from_str(&self.model)
-            .map_err(|e| anyhow::anyhow!("Invalid embedding model: {}", e))?;
-
-        self.debug_log(&format!(
-            "Model: {} ({} dims)",
-            embedding_model.as_str(),
-            embedding_model.dimension()
-        ));
-
-        // Get project storage directory
-        let storage_dir = self.get_storage_dir()?;
-
-        if self.force && storage_dir.exists() {
-            self.debug_log(&format!("Force mode: cleaning {}", storage_dir.display()));
-            fs::remove_dir_all(&storage_dir)?;
-        }
-
-        fs::create_dir_all(&storage_dir)?;
-
-        // Parse vector backend
-        let vector_backend =
-            VectorBackend::from_str(&self.db).map_err(|e| anyhow::anyhow!("{}", e))?;
-
-        self.debug_log(&format!("Vector backend: {}", vector_backend));
-
-        // Initialize embedder with progress
-        let pb = self.create_spinner("Initializing embedder...");
-        let embedder = create_embedder(embedding_model).await?;
-        pb.finish_and_clear();
-
-        // Initialize vector store based on backend
-        let vector_store: Arc<dyn VectorStore> = match vector_backend {
-            VectorBackend::Lance => {
-                let lance_store = LanceDbVectorStore::with_model_info(
-                    &storage_dir.join("vectors.lance"),
-                    "code_nodes",
-                    Some(embedding_model.as_str().to_string()),
-                    Some(embedding_model.dimension()),
-                )
-                .await?;
-
-                // Check if migration is needed (only for Lance)
-                if !self.force
-                    && lance_store
-                        .needs_migration(embedding_model.as_str(), embedding_model.dimension())
-                {
-                    let stored_model = lance_store
-                        .get_model_name()
-                        .unwrap_or("unknown".to_string());
-                    let stored_dim = lance_store.get_dimension().unwrap_or(0);
-
-                    eprintln!(
-                        "⚠️  Model mismatch: {} ({} dims) → {} ({} dims)",
-                        stored_model,
-                        stored_dim,
-                        embedding_model.as_str(),
-                        embedding_model.dimension()
-                    );
-                    eprintln!("   Run with --force to re-index.");
-                    anyhow::bail!("Embedding model mismatch. Re-run with --force to migrate.");
-                }
-
-                Arc::new(lance_store)
+            // Show debug warning if enabled
+            if self.debug || self.verbose {
+                eprintln!("⚠️  Debug mode enabled - this will generate a lot of output tokens!");
+                eprintln!("   Consider disabling --debug for LLM context efficiency.\n");
             }
-            VectorBackend::Qdrant => {
-                let pb =
-                    self.create_spinner(&format!("Connecting to Qdrant ({})...", self.qdrant_url));
 
-                let qdrant_store = QdrantVectorStore::new(
-                    &self.qdrant_url,
-                    Some("code_nodes"),
-                    embedding_model.dimension(),
-                )
-                .await
-                .map_err(|e| anyhow::anyhow!("Failed to connect to Qdrant: {}", e))?;
+            // Get project name for display
+            let project_name = self
+                .project
+                .canonicalize()
+                .ok()
+                .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+                .unwrap_or_else(|| ".".to_string());
 
-                // Verify connection
-                if !qdrant_store.health_check().await.unwrap_or(false) {
-                    pb.finish_and_clear();
-                    anyhow::bail!(
-                        "Cannot connect to Qdrant at {}. \
-                        Start Qdrant with: docker run -p 6333:6333 -p 6334:6334 qdrant/qdrant",
-                        self.qdrant_url
-                    );
-                }
+            println!("📦 Indexing: {}", project_name);
 
-                pb.finish_and_clear();
-                println!("   Connected to Qdrant at {}", self.qdrant_url);
+            // Parse embedding model
+            let embedding_model = EmbeddingModel::from_str(&self.model)
+                .map_err(|e| anyhow::anyhow!("Invalid embedding model: {}", e))?;
 
-                // Set project_id for Qdrant operations
-                qdrant_store.set_project_id(&project_name);
+            self.debug_log(&format!(
+                "Model: {} ({} dims)",
+                embedding_model.as_str(),
+                embedding_model.dimension()
+            ));
 
-                // Note: clear() is called later, right before upsert,
-                // to avoid data loss if indexing fails mid-process
+            // Get project storage directory
+            let storage_dir = self.get_storage_dir()?;
 
-                Arc::new(qdrant_store)
+            if self.force && storage_dir.exists() {
+                self.debug_log(&format!("Force mode: cleaning {}", storage_dir.display()));
+                fs::remove_dir_all(&storage_dir)?;
             }
-        };
 
-        let text_store = TantivyTextStore::new(&storage_dir.join("tantivy_index"))?;
-        let mut graph_store = PetGraphStore::new();
+            fs::create_dir_all(&storage_dir)?;
 
-        // Discover files
-        let pb = self.create_spinner("Discovering files...");
-        let files = self.discover_supported_files()?;
-        pb.finish_and_clear();
+            // Parse vector backend
+            let vector_backend =
+                VectorBackend::from_str(&self.db).map_err(|e| anyhow::anyhow!("{}", e))?;
 
-        if files.is_empty() {
-            println!("⚠️  No supported files found");
-            return Ok(());
-        }
+            self.debug_log(&format!("Vector backend: {}", vector_backend));
 
-        // Load file hashes for incremental indexing
-        let hash_file = storage_dir.join("file_hashes.json");
-        let stored_hashes = self.load_file_hashes(&hash_file)?;
-        let current_hashes = self.compute_file_hashes(&files)?;
-
-        // Determine which files to process
-        let files_to_index = if self.force {
-            files.clone()
-        } else {
-            self.find_changed_files(&files, &stored_hashes, &current_hashes)?
-        };
-
-        // Find deleted files (previously indexed but no longer on disk)
-        let deleted_files = if self.force {
-            Vec::new() // Force mode clears everything anyway
-        } else {
-            self.find_deleted_files(&files, &stored_hashes)
-        };
-
-        // Combine changed and deleted files for cleanup
-        let files_to_cleanup: Vec<PathBuf> = files_to_index
-            .iter()
-            .chain(deleted_files.iter())
-            .cloned()
-            .collect();
-
-        // Clean up old chunks for modified/deleted files BEFORE indexing
-        if !files_to_cleanup.is_empty() && !self.force {
-            let pb = self.create_spinner("Cleaning up old chunks...");
-            let deleted_count = vector_store.delete_by_file_paths(&files_to_cleanup).await?;
+            // Initialize embedder with progress
+            let pb = self.create_spinner("Initializing embedder...");
+            let embedder = create_embedder(embedding_model).await?;
             pb.finish_and_clear();
 
-            if deleted_count > 0 || !deleted_files.is_empty() {
-                self.debug_log(&format!(
-                    "Cleaned up: {} chunks from {} modified files, {} deleted files detected",
-                    deleted_count,
-                    files_to_index.len(),
-                    deleted_files.len()
-                ));
-            }
-        }
+            // Initialize vector store based on backend
+            let vector_store: Arc<dyn VectorStore> = match vector_backend {
+                VectorBackend::Lance => {
+                    let lance_store = LanceDbVectorStore::with_model_info(
+                        &storage_dir.join("vectors.lance"),
+                        "code_nodes",
+                        Some(embedding_model.as_str().to_string()),
+                        Some(embedding_model.dimension()),
+                    )
+                    .await?;
 
-        if files_to_index.is_empty() && deleted_files.is_empty() {
-            println!("✓ Index is up to date ({} files)", files.len());
-            return Ok(());
-        }
+                    // Check if migration is needed (only for Lance)
+                    if !self.force
+                        && lance_store
+                            .needs_migration(embedding_model.as_str(), embedding_model.dimension())
+                    {
+                        let stored_model = lance_store
+                            .get_model_name()
+                            .unwrap_or("unknown".to_string());
+                        let stored_dim = lance_store.get_dimension().unwrap_or(0);
 
-        if files_to_index.is_empty() && !deleted_files.is_empty() {
-            // Only deletions, no new files to index
-            println!(
-                "✓ Cleaned up {} deleted files ({} total files)",
-                deleted_files.len(),
-                files.len()
-            );
-            // Still need to save updated hashes (without deleted files)
-            self.save_file_hashes(&hash_file, &current_hashes)?;
-            return Ok(());
-        }
+                        eprintln!(
+                            "⚠️  Model mismatch: {} ({} dims) → {} ({} dims)",
+                            stored_model,
+                            stored_dim,
+                            embedding_model.as_str(),
+                            embedding_model.dimension()
+                        );
+                        eprintln!("   Run with --force to re-index.");
+                        anyhow::bail!("Embedding model mismatch. Re-run with --force to migrate.");
+                    }
 
-        println!(
-            "   {} files to index (of {} total){}",
-            files_to_index.len(),
-            files.len(),
-            if !deleted_files.is_empty() {
-                format!(", {} deleted", deleted_files.len())
-            } else {
-                String::new()
-            }
-        );
+                    Arc::new(lance_store)
+                }
+                VectorBackend::Qdrant => {
+                    let pb = self
+                        .create_spinner(&format!("Connecting to Qdrant ({})...", self.qdrant_url));
 
-        // Parse files with progress bar
-        let mut all_nodes = Vec::new();
-        let mut file_contents = Vec::new();
-        let mut all_edges = Vec::new();
-        let mut parse_errors = 0;
+                    let qdrant_store = QdrantVectorStore::new(
+                        &self.qdrant_url,
+                        Some("code_nodes"),
+                        embedding_model.dimension(),
+                    )
+                    .await
+                    .map_err(|e| anyhow::anyhow!("Failed to connect to Qdrant: {}", e))?;
 
-        let pb = self.create_progress_bar(files_to_index.len() as u64, "Parsing");
+                    // Verify connection
+                    if !qdrant_store.health_check().await.unwrap_or(false) {
+                        pb.finish_and_clear();
+                        anyhow::bail!(
+                            "Cannot connect to Qdrant at {}. \
+                        Start Qdrant with: docker run -p 6333:6333 -p 6334:6334 qdrant/qdrant",
+                            self.qdrant_url
+                        );
+                    }
 
-        // Group files by extension
-        let mut files_by_ext: HashMap<String, Vec<&PathBuf>> = HashMap::new();
-        for file_path in &files_to_index {
-            if let Some(ext) = ParserFactory::get_extension(file_path) {
-                files_by_ext.entry(ext).or_default().push(file_path);
-            }
-        }
+                    pb.finish_and_clear();
+                    println!("   Connected to Qdrant at {}", self.qdrant_url);
 
-        for file_path in &files_to_index {
-            pb.set_message(
-                file_path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default(),
-            );
+                    // Set project_id for Qdrant operations
+                    qdrant_store.set_project_id(&project_name);
 
-            let content = match fs::read_to_string(file_path) {
-                Ok(c) => c,
-                Err(e) => {
-                    self.debug_log(&format!("Read error {}: {}", file_path.display(), e));
-                    parse_errors += 1;
-                    pb.inc(1);
-                    continue;
+                    // Note: clear() is called later, right before upsert,
+                    // to avoid data loss if indexing fails mid-process
+
+                    Arc::new(qdrant_store)
                 }
             };
 
-            if let Some(ext) = ParserFactory::get_extension(file_path) {
-                match ParserFactory::create_parser(&ext) {
-                    Ok(parser) => match parser.parse_file(file_path, &content) {
-                        Ok(nodes) => {
-                            self.debug_log(&format!(
-                                "Parsed {}: {} nodes",
-                                file_path.display(),
-                                nodes.len()
-                            ));
-                            file_contents.push((file_path.clone(), content));
-                            all_nodes.extend(nodes);
-                        }
+            let text_store = TantivyTextStore::new(&storage_dir.join("tantivy_index"))?;
+            let mut graph_store = PetGraphStore::new();
+
+            // Discover files
+            let pb = self.create_spinner("Discovering files...");
+            let files = self.discover_supported_files()?;
+            pb.finish_and_clear();
+
+            if files.is_empty() {
+                println!("⚠️  No supported files found");
+                return Ok(());
+            }
+
+            // Load file hashes for incremental indexing
+            let hash_file = storage_dir.join("file_hashes.json");
+            let stored_hashes = self.load_file_hashes(&hash_file)?;
+            let current_hashes = self.compute_file_hashes(&files)?;
+
+            // Determine which files to process
+            let files_to_index = if self.force {
+                files.clone()
+            } else {
+                self.find_changed_files(&files, &stored_hashes, &current_hashes)?
+            };
+
+            // Find deleted files (previously indexed but no longer on disk)
+            let deleted_files = if self.force {
+                Vec::new() // Force mode clears everything anyway
+            } else {
+                self.find_deleted_files(&files, &stored_hashes)
+            };
+
+            // Combine changed and deleted files for cleanup
+            let files_to_cleanup: Vec<PathBuf> = files_to_index
+                .iter()
+                .chain(deleted_files.iter())
+                .cloned()
+                .collect();
+
+            // Clean up old chunks for modified/deleted files BEFORE indexing
+            if !files_to_cleanup.is_empty() && !self.force {
+                let pb = self.create_spinner("Cleaning up old chunks...");
+                let deleted_count = vector_store.delete_by_file_paths(&files_to_cleanup).await?;
+                pb.finish_and_clear();
+
+                if deleted_count > 0 || !deleted_files.is_empty() {
+                    self.debug_log(&format!(
+                        "Cleaned up: {} chunks from {} modified files, {} deleted files detected",
+                        deleted_count,
+                        files_to_index.len(),
+                        deleted_files.len()
+                    ));
+                }
+            }
+
+            if files_to_index.is_empty() && deleted_files.is_empty() {
+                println!("✓ Index is up to date ({} files)", files.len());
+                return Ok(());
+            }
+
+            if files_to_index.is_empty() && !deleted_files.is_empty() {
+                // Only deletions, no new files to index
+                println!(
+                    "✓ Cleaned up {} deleted files ({} total files)",
+                    deleted_files.len(),
+                    files.len()
+                );
+                // Still need to save updated hashes (without deleted files)
+                self.save_file_hashes(&hash_file, &current_hashes)?;
+                return Ok(());
+            }
+
+            println!(
+                "   {} files to index (of {} total){}",
+                files_to_index.len(),
+                files.len(),
+                if !deleted_files.is_empty() {
+                    format!(", {} deleted", deleted_files.len())
+                } else {
+                    String::new()
+                }
+            );
+
+            // Parse files with progress bar
+            let mut all_nodes = Vec::new();
+            let mut file_contents = Vec::new();
+            let mut all_edges = Vec::new();
+            let mut parse_errors = 0;
+
+            let pb = self.create_progress_bar(files_to_index.len() as u64, "Parsing");
+
+            // Group files by extension
+            let mut files_by_ext: HashMap<String, Vec<&PathBuf>> = HashMap::new();
+            for file_path in &files_to_index {
+                if let Some(ext) = ParserFactory::get_extension(file_path) {
+                    files_by_ext.entry(ext).or_default().push(file_path);
+                }
+            }
+
+            for file_path in &files_to_index {
+                pb.set_message(
+                    file_path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                );
+
+                let content = match fs::read_to_string(file_path) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        self.debug_log(&format!("Read error {}: {}", file_path.display(), e));
+                        parse_errors += 1;
+                        pb.inc(1);
+                        continue;
+                    }
+                };
+
+                if let Some(ext) = ParserFactory::get_extension(file_path) {
+                    match ParserFactory::create_parser(&ext) {
+                        Ok(parser) => match parser.parse_file(file_path, &content) {
+                            Ok(nodes) => {
+                                self.debug_log(&format!(
+                                    "Parsed {}: {} nodes",
+                                    file_path.display(),
+                                    nodes.len()
+                                ));
+                                file_contents.push((file_path.clone(), content));
+                                all_nodes.extend(nodes);
+                            }
+                            Err(e) => {
+                                self.debug_log(&format!(
+                                    "Parse error {}: {}",
+                                    file_path.display(),
+                                    e
+                                ));
+                                parse_errors += 1;
+                            }
+                        },
                         Err(e) => {
-                            self.debug_log(&format!("Parse error {}: {}", file_path.display(), e));
+                            self.debug_log(&format!(
+                                "No parser for {}: {}",
+                                file_path.display(),
+                                e
+                            ));
                             parse_errors += 1;
                         }
-                    },
-                    Err(e) => {
-                        self.debug_log(&format!("No parser for {}: {}", file_path.display(), e));
-                        parse_errors += 1;
+                    }
+                }
+
+                pb.inc(1);
+            }
+            pb.finish_and_clear();
+
+            if parse_errors > 0 {
+                self.debug_log(&format!("{} files had parse errors", parse_errors));
+            }
+
+            // Extract edges
+            let pb = self.create_spinner("Extracting dependencies...");
+            for (ext, _) in &files_by_ext {
+                if let Ok(parser) = ParserFactory::create_parser(ext) {
+                    if let Ok(edges) = parser.extract_edges(&all_nodes, &file_contents) {
+                        all_edges.extend(edges);
                     }
                 }
             }
-
-            pb.inc(1);
-        }
-        pb.finish_and_clear();
-
-        if parse_errors > 0 {
-            self.debug_log(&format!("{} files had parse errors", parse_errors));
-        }
-
-        // Extract edges
-        let pb = self.create_spinner("Extracting dependencies...");
-        for (ext, _) in &files_by_ext {
-            if let Ok(parser) = ParserFactory::create_parser(ext) {
-                if let Ok(edges) = parser.extract_edges(&all_nodes, &file_contents) {
-                    all_edges.extend(edges);
-                }
-            }
-        }
-        pb.finish_and_clear();
-
-        self.debug_log(&format!(
-            "Found {} nodes, {} edges",
-            all_nodes.len(),
-            all_edges.len()
-        ));
-
-        // Generate LLM descriptions for chunks (if enabled)
-        if self.llm {
-            all_nodes = self.generate_llm_descriptions(all_nodes).await?;
-        }
-
-        // Generate embeddings
-        let pb = self.create_progress_bar(all_nodes.len() as u64, "Embedding");
-        let texts: Vec<String> = all_nodes.iter().map(|n| n.to_embedding_text()).collect();
-
-        // Batch embedding with progress updates
-        let batch_size = 32;
-        let mut embeddings = Vec::with_capacity(texts.len());
-
-        for chunk in texts.chunks(batch_size) {
-            let batch_embeddings = embedder.embed_batch(chunk).await?;
-            embeddings.extend(batch_embeddings);
-            pb.inc(chunk.len() as u64);
-        }
-        pb.finish_and_clear();
-
-        // Clear old data before storing new (only in force mode)
-        // This is done here (after parsing/embedding) to avoid data loss if indexing fails
-        if self.force {
-            let pb = self.create_spinner(&format!("Clearing old data for '{}'...", project_name));
-            vector_store.clear(&project_name).await?;
             pb.finish_and_clear();
+
             self.debug_log(&format!(
-                "Force mode: cleared old vectors for project '{}'",
-                project_name
+                "Found {} nodes, {} edges",
+                all_nodes.len(),
+                all_edges.len()
             ));
-        }
 
-        // Store data
-        let pb = self.create_spinner("Storing vectors...");
-        vector_store.upsert(&all_nodes, &embeddings).await?;
-        pb.finish_and_clear();
+            // Generate LLM descriptions for chunks (if enabled)
+            if self.llm {
+                all_nodes = self.generate_llm_descriptions(all_nodes).await?;
+            }
 
-        let pb = self.create_spinner("Building text index...");
-        text_store.index(&all_nodes).await?;
-        text_store.commit().await?;
-        pb.finish_and_clear();
+            // Generate embeddings
+            let pb = self.create_progress_bar(all_nodes.len() as u64, "Embedding");
+            let texts: Vec<String> = all_nodes.iter().map(|n| n.to_embedding_text()).collect();
 
-        let pb = self.create_spinner("Building graph...");
-        for node in &all_nodes {
-            graph_store.add_node(node.clone())?;
-        }
-        for edge in all_edges {
-            graph_store.add_edge(edge.from_id, edge.to_id, edge.kind)?;
-        }
+            // Batch embedding with progress updates
+            let batch_size = 32;
+            let mut embeddings = Vec::with_capacity(texts.len());
 
-        let graph_file = storage_dir.join("graph.msgpack");
-        save_graph(&graph_store, &graph_file)?;
-        pb.finish_and_clear();
+            for chunk in texts.chunks(batch_size) {
+                let batch_embeddings = embedder.embed_batch(chunk).await?;
+                embeddings.extend(batch_embeddings);
+                pb.inc(chunk.len() as u64);
+            }
+            pb.finish_and_clear();
 
-        // Get project ID for integration store
-        let project_id = storage_dir
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("unknown")
-            .to_string();
+            // Clear old data before storing new (only in force mode)
+            // This is done here (after parsing/embedding) to avoid data loss if indexing fails
+            if self.force {
+                let pb =
+                    self.create_spinner(&format!("Clearing old data for '{}'...", project_name));
+                vector_store.clear(&project_name).await?;
+                pb.finish_and_clear();
+                self.debug_log(&format!(
+                    "Force mode: cleared old vectors for project '{}'",
+                    project_name
+                ));
+            }
 
-        // HTTP Integration Detection (optional - errors don't block main indexing)
-        let (endpoint_count, call_count) = self
-            .detect_http_integrations(&storage_dir, &project_id, &file_contents)
-            .await;
+            // Store data
+            let pb = self.create_spinner("Storing vectors...");
+            vector_store.upsert(&all_nodes, &embeddings).await?;
+            pb.finish_and_clear();
 
-        // Save metadata
-        self.save_metadata(
-            &storage_dir,
-            all_nodes.len(),
-            graph_store.all_edges().len(),
-            files.len(),
-        )?;
-        self.save_file_hashes(&hash_file, &current_hashes)?;
+            let pb = self.create_spinner("Building text index...");
+            text_store.index(&all_nodes).await?;
+            text_store.commit().await?;
+            pb.finish_and_clear();
 
-        let edge_count = graph_store.all_edges().len();
-        self.update_project_registry(&storage_dir, all_nodes.len(), edge_count)?;
+            let pb = self.create_spinner("Building graph...");
+            for node in &all_nodes {
+                graph_store.add_node(node.clone())?;
+            }
+            for edge in all_edges {
+                graph_store.add_edge(edge.from_id, edge.to_id, edge.kind)?;
+            }
 
-        let duration = start.elapsed();
+            let graph_file = storage_dir.join("graph.msgpack");
+            save_graph(&graph_store, &graph_file)?;
+            pb.finish_and_clear();
 
-        // Compact summary
-        if endpoint_count > 0 || call_count > 0 {
-            println!(
-                "✓ Done in {:.1}s: {} nodes, {} edges, {} files, {} endpoints, {} HTTP calls",
-                duration.as_secs_f64(),
+            // Get project ID for integration store
+            let project_id = storage_dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("unknown")
+                .to_string();
+
+            // HTTP Integration Detection (optional - errors don't block main indexing)
+            let (endpoint_count, call_count) = self
+                .detect_http_integrations(&storage_dir, &project_id, &file_contents)
+                .await;
+
+            // Save metadata
+            self.save_metadata(
+                &storage_dir,
                 all_nodes.len(),
-                edge_count,
+                graph_store.all_edges().len(),
                 files.len(),
-                endpoint_count,
-                call_count
-            );
-        } else {
-            println!(
-                "✓ Done in {:.1}s: {} nodes, {} edges, {} files",
-                duration.as_secs_f64(),
-                all_nodes.len(),
-                edge_count,
-                files.len()
-            );
-        }
+            )?;
+            self.save_file_hashes(&hash_file, &current_hashes)?;
 
-        Ok(())
+            let edge_count = graph_store.all_edges().len();
+            self.update_project_registry(&storage_dir, all_nodes.len(), edge_count)?;
+
+            let duration = start.elapsed();
+
+            // Compact summary
+            if endpoint_count > 0 || call_count > 0 {
+                println!(
+                    "✓ Done in {:.1}s: {} nodes, {} edges, {} files, {} endpoints, {} HTTP calls",
+                    duration.as_secs_f64(),
+                    all_nodes.len(),
+                    edge_count,
+                    files.len(),
+                    endpoint_count,
+                    call_count
+                );
+            } else {
+                println!(
+                    "✓ Done in {:.1}s: {} nodes, {} edges, {} files",
+                    duration.as_secs_f64(),
+                    all_nodes.len(),
+                    edge_count,
+                    files.len()
+                );
+            }
+
+            Ok(())
         } // end #[cfg(feature = "local")]
     }
 

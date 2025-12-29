@@ -1,5 +1,5 @@
 use crate::crag::{
-    CragConfig, CragCorrector, CragMetadata, CragResult, CragValidator, CorrectiveAction,
+    CorrectiveAction, CragConfig, CragCorrector, CragMetadata, CragResult, CragValidator,
     Retriever as CragRetriever, ValidationStatus,
 };
 use code_grapher_core::{
@@ -269,7 +269,8 @@ struct GraphEnhancedRetrieverAdapter<'a> {
 #[async_trait::async_trait]
 impl<'a> CragRetriever for GraphEnhancedRetrieverAdapter<'a> {
     async fn search(&self, query: &str, k: usize) -> anyhow::Result<Vec<SearchResult>> {
-        let retriever = GraphEnhancedRetriever::new(self.embedder, self.vector_store, self.graph_store);
+        let retriever =
+            GraphEnhancedRetriever::new(self.embedder, self.vector_store, self.graph_store);
         let results = retriever.retrieve(query, k).await?;
         Ok(results
             .into_iter()

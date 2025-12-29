@@ -75,7 +75,9 @@ impl HttpEmbedder {
         let client = Client::builder()
             .timeout(Duration::from_secs(timeout_secs))
             .build()
-            .map_err(|e| CodeGrapherError::EmbeddingError(format!("Failed to create HTTP client: {}", e)))?;
+            .map_err(|e| {
+                CodeGrapherError::EmbeddingError(format!("Failed to create HTTP client: {}", e))
+            })?;
 
         Ok(Self {
             client,
@@ -99,14 +101,13 @@ impl HttpEmbedder {
     /// Check if the embedding server is reachable
     pub async fn health_check(&self) -> Result<bool> {
         // Try common health endpoints
-        let base_url = self.url.trim_end_matches("/embed")
+        let base_url = self
+            .url
+            .trim_end_matches("/embed")
             .trim_end_matches("/embeddings")
             .trim_end_matches("/v1/embeddings");
 
-        let health_endpoints = [
-            format!("{}/health", base_url),
-            format!("{}/", base_url),
-        ];
+        let health_endpoints = [format!("{}/health", base_url), format!("{}/", base_url)];
 
         for endpoint in health_endpoints {
             match self.client.get(&endpoint).send().await {
@@ -172,11 +173,16 @@ impl Embedder for HttpEmbedder {
             req_builder = req_builder.header("Authorization", format!("Bearer {}", key));
         }
 
-        debug!("Sending embedding request to {} for {} texts", self.url, texts.len());
+        debug!(
+            "Sending embedding request to {} for {} texts",
+            self.url,
+            texts.len()
+        );
 
-        let response = req_builder.send().await.map_err(|e| {
-            CodeGrapherError::EmbeddingError(format!("HTTP request failed: {}", e))
-        })?;
+        let response = req_builder
+            .send()
+            .await
+            .map_err(|e| CodeGrapherError::EmbeddingError(format!("HTTP request failed: {}", e)))?;
 
         if !response.status().is_success() {
             let status = response.status();
@@ -206,7 +212,9 @@ impl Embedder for HttpEmbedder {
             if emb.len() != self.dimension {
                 warn!(
                     "Dimension mismatch at index {}: expected {}, got {}",
-                    i, self.dimension, emb.len()
+                    i,
+                    self.dimension,
+                    emb.len()
                 );
                 return Err(CodeGrapherError::EmbeddingError(format!(
                     "Dimension mismatch: expected {}, got {}",
@@ -252,12 +260,8 @@ mod tests {
 
     #[test]
     fn test_http_embedder_from_config() {
-        let embedder = HttpEmbedder::from_config(
-            "http://localhost:8080/embed".to_string(),
-            None,
-            None,
-            384,
-        );
+        let embedder =
+            HttpEmbedder::from_config("http://localhost:8080/embed".to_string(), None, None, 384);
         assert!(embedder.is_ok());
         let embedder = embedder.unwrap();
         assert_eq!(embedder.dimension(), 384);

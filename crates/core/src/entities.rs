@@ -101,6 +101,67 @@ impl NodeKind {
     }
 }
 
+/// Branch tag for filtering indexed code by branch type.
+///
+/// This allows searching code from specific branch categories
+/// (main branch, development branch, or local indexing).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BranchTag {
+    /// Main branch (main or master)
+    #[default]
+    Main,
+    /// Development branch (develop, dev, development)
+    Develop,
+    /// Local indexing (current branch, whatever it is)
+    Local,
+}
+
+impl BranchTag {
+    /// Returns possible branch names for this tag.
+    #[must_use]
+    pub const fn branch_names(&self) -> &[&str] {
+        match self {
+            Self::Main => &["main", "master"],
+            Self::Develop => &["develop", "dev", "development"],
+            Self::Local => &[],
+        }
+    }
+
+    /// Determines tag from branch name.
+    #[must_use]
+    pub fn from_branch_name(name: &str) -> Self {
+        match name {
+            "main" | "master" => Self::Main,
+            "develop" | "dev" | "development" => Self::Develop,
+            _ => Self::Local,
+        }
+    }
+}
+
+impl std::fmt::Display for BranchTag {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Main => write!(f, "main"),
+            Self::Develop => write!(f, "develop"),
+            Self::Local => write!(f, "local"),
+        }
+    }
+}
+
+impl std::str::FromStr for BranchTag {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_lowercase().as_str() {
+            "main" | "master" => Ok(Self::Main),
+            "develop" | "dev" | "development" => Ok(Self::Develop),
+            "local" => Ok(Self::Local),
+            _ => Err(format!("Unknown branch tag: {}", s)),
+        }
+    }
+}
+
 /// A node in the code graph
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CodeNode {
@@ -119,6 +180,19 @@ pub struct CodeNode {
     /// AST-based chunks of the source code
     #[serde(default)]
     pub chunks: Vec<CodeChunk>,
+
+    /// Branch tag for filtering (main/develop/local)
+    /// Default is Local for local indexing
+    #[serde(default)]
+    pub branch_tag: BranchTag,
+
+    /// Commit SHA (for remote repositories)
+    #[serde(default)]
+    pub commit_sha: Option<String>,
+
+    /// Remote URL (if indexed from remote repository)
+    #[serde(default)]
+    pub remote_url: Option<String>,
 }
 
 impl CodeNode {

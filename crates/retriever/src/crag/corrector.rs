@@ -471,6 +471,9 @@ mod tests {
                 file_hash: "abc123".to_string(),
                 comments: None,
                 chunks: Vec::new(),
+                branch_tag: code_grapher_core::BranchTag::default(),
+                commit_sha: None,
+                remote_url: None,
             },
             score,
         }

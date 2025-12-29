@@ -406,6 +406,9 @@ impl RustParser {
                                     file_hash: file_hash.to_string(),
                                     comments: None,
                                     chunks,
+                                    branch_tag: code_grapher_core::BranchTag::default(),
+                                    commit_sha: None,
+                                    remote_url: None,
                                 });
                             }
                             if !body_cursor.goto_next_sibling() {
@@ -496,6 +499,9 @@ impl RustParser {
                                     file_hash: file_hash.to_string(),
                                     comments: None,
                                     chunks,
+                                    branch_tag: code_grapher_core::BranchTag::default(),
+                                    commit_sha: None,
+                                    remote_url: None,
                                 });
                             }
                             if !body_cursor.goto_next_sibling() {
@@ -954,6 +960,9 @@ impl Parser for RustParser {
                             file_hash: file_hash.clone(),
                             comments: None,
                             chunks,
+                            branch_tag: code_grapher_core::BranchTag::default(),
+                            commit_sha: None,
+                            remote_url: None,
                         });
                     }
                     // Functions inside impl are handled in impl_item
@@ -995,6 +1004,9 @@ impl Parser for RustParser {
                         file_hash: file_hash.clone(),
                         comments: None,
                         chunks,
+                        branch_tag: code_grapher_core::BranchTag::default(),
+                        commit_sha: None,
+                        remote_url: None,
                     });
                 }
                 "enum_item" => {
@@ -1034,6 +1046,9 @@ impl Parser for RustParser {
                         file_hash: file_hash.clone(),
                         comments: None,
                         chunks,
+                        branch_tag: code_grapher_core::BranchTag::default(),
+                        commit_sha: None,
+                        remote_url: None,
                     });
                 }
                 "trait_item" => {
@@ -1073,6 +1088,9 @@ impl Parser for RustParser {
                         file_hash: file_hash.clone(),
                         comments: None,
                         chunks,
+                        branch_tag: code_grapher_core::BranchTag::default(),
+                        commit_sha: None,
+                        remote_url: None,
                     });
 
                     // Extract trait methods
@@ -1137,6 +1155,9 @@ impl Parser for RustParser {
                         file_hash: file_hash.clone(),
                         comments: None,
                         chunks,
+                        branch_tag: code_grapher_core::BranchTag::default(),
+                        commit_sha: None,
+                        remote_url: None,
                     });
 
                     // For inline modules, add children with updated context
