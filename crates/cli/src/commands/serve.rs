@@ -48,15 +48,99 @@ pub struct ServeCommand {
 
 impl ServeCommand {
     pub async fn execute(&self) -> Result<()> {
-        // Check for local feature at the start
+        eprintln!("Starting MCP server");
+
+        // HTTP transport can work without local ML features (health-only mode)
+        if self.transport == "http" {
+            return self.run_http_server().await;
+        }
+
+        // STDIO transport requires local ML features for embeddings
         #[cfg(not(feature = "local"))]
         return Err(anyhow::anyhow!(
-            "Serve command requires local ML features. Build with 'cargo build --features local' or use HTTP transport with external embedding service."
+            "STDIO transport requires local ML features. Build with 'cargo build --features local' or use --transport http for health-only mode."
         ));
 
         #[cfg(feature = "local")]
-        {
-        eprintln!("Starting MCP server");
+        self.run_stdio_server().await
+    }
+
+    /// HTTP server with health endpoints (works without local ML features)
+    async fn run_http_server(&self) -> Result<()> {
+        // Load AppConfig from file or standard locations
+        let app_config = if let Some(ref config_path) = self.config {
+            match AppConfig::load_from_file(config_path) {
+                Ok(config) => {
+                    eprintln!("Loaded config from {:?}", config_path);
+                    config
+                }
+                Err(e) => {
+                    eprintln!("Failed to load config from {:?}: {}", config_path, e);
+                    eprintln!("Using default configuration");
+                    AppConfig::default()
+                }
+            }
+        } else {
+            match AppConfig::load() {
+                Ok(config) => {
+                    eprintln!("Loaded application config");
+                    config
+                }
+                Err(e) => {
+                    eprintln!("Failed to load config: {}", e);
+                    eprintln!("Using default configuration");
+                    AppConfig::default()
+                }
+            }
+        };
+
+        // CLI flags override config values
+        let host = self.host.clone().unwrap_or(app_config.server.host.clone());
+        let port = self.port.unwrap_or(app_config.server.port);
+
+        eprintln!("Starting HTTP transport on {}:{}", host, port);
+
+        // Validate config
+        if let Err(e) = app_config.validate() {
+            eprintln!("Warning: configuration validation failed: {}", e);
+        }
+
+        let app_config = Arc::new(app_config);
+
+        // Create health checker
+        let health_checker = Arc::new(HealthChecker::new(app_config.clone()));
+
+        // Build router with health endpoints
+        let app = Router::new()
+            // Health endpoints: /health, /ready
+            .merge(health_router(health_checker))
+            // TODO: Add MCP tool endpoints in future phases
+            // .route("/mcp/v1/tools", post(handle_tool_call))
+            // Middleware
+            .layer(TraceLayer::new_for_http())
+            .layer(
+                CorsLayer::new()
+                    .allow_origin(Any)
+                    .allow_methods(Any)
+                    .allow_headers(Any),
+            );
+
+        // Bind and serve
+        let addr = format!("{}:{}", host, port);
+        let listener = tokio::net::TcpListener::bind(&addr).await?;
+
+        eprintln!("HTTP server listening on http://{}", addr);
+        eprintln!("Health endpoints:");
+        eprintln!("  GET http://{}:{}/health - Liveness probe", host, port);
+        eprintln!("  GET http://{}:{}/ready  - Readiness probe", host, port);
+
+        axum::serve(listener, app).await?;
+        Ok(())
+    }
+
+    /// STDIO server with full MCP support (requires local ML features)
+    #[cfg(feature = "local")]
+    async fn run_stdio_server(&self) -> Result<()> {
 
         // Load project registry first
         let project_registry = match ProjectRegistry::load() {
@@ -173,89 +257,12 @@ impl ServeCommand {
 
         eprintln!("Tool registry initialized with multi-project support");
 
-        match self.transport.as_str() {
-            "stdio" => {
-                eprintln!("Starting stdio transport (all tools enabled)");
-                // legacy flag is ignored - all tools are always exposed
-                let server = StdioServer::new(tool_registry, true);
-                server.run().await?;
-            }
-            "http" => {
-                // Load AppConfig from file or standard locations
-                let app_config = if let Some(ref config_path) = self.config {
-                    match AppConfig::load_from_file(config_path) {
-                        Ok(config) => {
-                            eprintln!("Loaded config from {:?}", config_path);
-                            config
-                        }
-                        Err(e) => {
-                            eprintln!("Failed to load config from {:?}: {}", config_path, e);
-                            eprintln!("Using default configuration");
-                            AppConfig::default()
-                        }
-                    }
-                } else {
-                    match AppConfig::load() {
-                        Ok(config) => {
-                            eprintln!("Loaded application config");
-                            config
-                        }
-                        Err(e) => {
-                            eprintln!("Failed to load config: {}", e);
-                            eprintln!("Using default configuration");
-                            AppConfig::default()
-                        }
-                    }
-                };
-
-                // CLI flags override config values
-                let host = self.host.clone().unwrap_or(app_config.server.host.clone());
-                let port = self.port.unwrap_or(app_config.server.port);
-
-                eprintln!("Starting HTTP transport on {}:{}", host, port);
-
-                // Validate config
-                if let Err(e) = app_config.validate() {
-                    eprintln!("Warning: configuration validation failed: {}", e);
-                }
-
-                let app_config = Arc::new(app_config);
-
-                // Create health checker
-                let health_checker = Arc::new(HealthChecker::new(app_config.clone()));
-
-                // Build router with health endpoints
-                let app = Router::new()
-                    // Health endpoints: /health, /ready
-                    .merge(health_router(health_checker))
-                    // TODO: Add MCP tool endpoints in future phases
-                    // .route("/mcp/v1/tools", post(handle_tool_call))
-                    // Middleware
-                    .layer(TraceLayer::new_for_http())
-                    .layer(
-                        CorsLayer::new()
-                            .allow_origin(Any)
-                            .allow_methods(Any)
-                            .allow_headers(Any),
-                    );
-
-                // Bind and serve
-                let addr = format!("{}:{}", host, port);
-                let listener = tokio::net::TcpListener::bind(&addr).await?;
-
-                eprintln!("HTTP server listening on http://{}", addr);
-                eprintln!("Health endpoints:");
-                eprintln!("  GET http://{}:{}/health - Liveness probe", host, port);
-                eprintln!("  GET http://{}:{}/ready  - Readiness probe", host, port);
-
-                axum::serve(listener, app).await?;
-            }
-            _ => {
-                anyhow::bail!("Unknown transport: {}", self.transport);
-            }
-        }
+        // STDIO server with MCP tools
+        eprintln!("Starting stdio transport (all tools enabled)");
+        // legacy flag is ignored - all tools are always exposed
+        let server = StdioServer::new(tool_registry, true);
+        server.run().await?;
 
         Ok(())
-        } // end #[cfg(feature = "local")]
     }
 }
