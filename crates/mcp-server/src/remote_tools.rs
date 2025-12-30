@@ -401,6 +401,7 @@ repositories from a specific provider.
     }
 
     /// Load provider configuration from disk.
+    #[allow(clippy::type_complexity)]
     fn load_provider_config(
         &self,
         kind: GitProviderKind,

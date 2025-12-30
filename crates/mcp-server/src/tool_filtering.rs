@@ -40,6 +40,7 @@ impl ToolCategory {
         }
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Option<Self> {
         match s.to_lowercase().as_str() {
             "project" => Some(Self::Project),
@@ -119,6 +120,7 @@ pub enum DetailLevel {
 }
 
 impl DetailLevel {
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Self {
         match s.to_lowercase().as_str() {
             "name" => Self::Name,

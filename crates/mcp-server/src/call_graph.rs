@@ -21,6 +21,7 @@ pub enum GraphStyle {
 }
 
 impl GraphStyle {
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Self {
         match s.to_lowercase().as_str() {
             "tree" => Self::Tree,
@@ -45,6 +46,7 @@ pub enum CallDirection {
 }
 
 impl CallDirection {
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Self {
         match s.to_lowercase().as_str() {
             "incoming" | "callers" | "in" | "up" => Self::Incoming,

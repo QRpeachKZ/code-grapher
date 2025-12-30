@@ -141,7 +141,8 @@ impl DeadCodeDetector {
             let should_analyze = match kind_filter {
                 "function" => is_function,
                 "method" => is_method,
-                "all" | _ => is_function || is_method,
+                "all" => is_function || is_method,
+                _ => is_function || is_method,
             };
 
             if !should_analyze {
@@ -185,7 +186,8 @@ impl DeadCodeDetector {
             let passes_threshold = match confidence_threshold {
                 "high" => confidence == "high",
                 "medium" => confidence == "high" || confidence == "medium",
-                "low" | _ => true,
+                "low" => true,
+                _ => true,
             };
 
             if !passes_threshold {

@@ -155,17 +155,15 @@ impl OnnxEmbedder {
     /// Get cache directory for CoreML compiled models
     #[cfg(target_os = "macos")]
     fn get_coreml_cache_dir() -> Option<String> {
-        directories::ProjectDirs::from("", "", "code-grapher")
-            .map(|dirs| {
-                let cache_dir = dirs.cache_dir().join("coreml");
-                // Create directory if it doesn't exist
-                if let Err(e) = std::fs::create_dir_all(&cache_dir) {
-                    warn!("Failed to create CoreML cache dir: {}", e);
-                    return None;
-                }
-                cache_dir.to_string_lossy().to_string().into()
-            })
-            .flatten()
+        directories::ProjectDirs::from("", "", "code-grapher").and_then(|dirs| {
+            let cache_dir = dirs.cache_dir().join("coreml");
+            // Create directory if it doesn't exist
+            if let Err(e) = std::fs::create_dir_all(&cache_dir) {
+                warn!("Failed to create CoreML cache dir: {}", e);
+                return None;
+            }
+            Some(cache_dir.to_string_lossy().to_string())
+        })
     }
 
     /// Create session for non-macOS platforms (CPU only)
@@ -387,6 +385,7 @@ impl OnnxEmbedder {
         let mut pooled = vec![0.0f32; hidden_size];
         let mut sum_mask = 0.0f32;
 
+        #[allow(clippy::needless_range_loop)]
         for i in 0..seq_len {
             let mask = attention_mask[i] as f32;
             sum_mask += mask;

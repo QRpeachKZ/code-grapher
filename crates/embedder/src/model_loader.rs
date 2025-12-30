@@ -43,6 +43,7 @@ impl ModelQuantization {
     }
 
     /// Parse from string (e.g., "int8", "fp16", "q4")
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Result<Self> {
         match s.to_lowercase().as_str() {
             "fp32" | "float32" | "full" => Ok(ModelQuantization::FP32),

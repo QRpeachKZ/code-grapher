@@ -1,5 +1,5 @@
-use code_grapher_embedder::EmbeddingModel;
 use code_grapher_core::Embedder;
+use code_grapher_embedder::EmbeddingModel;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

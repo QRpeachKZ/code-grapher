@@ -355,7 +355,7 @@ impl IndexCommand {
 
             // Extract edges
             let pb = self.create_spinner("Extracting dependencies...");
-            for (ext, _) in &files_by_ext {
+            for ext in files_by_ext.keys() {
                 if let Ok(parser) = ParserFactory::create_parser(ext) {
                     if let Ok(edges) = parser.extract_edges(&all_nodes, &file_contents) {
                         all_edges.extend(edges);

@@ -177,9 +177,10 @@ impl MigrateCommand {
     }
 
     /// Read nodes and embeddings from vectors.json (Lance/JSON format)
+    #[allow(clippy::type_complexity)]
     fn read_lance_json(
         &self,
-        storage_dir: &PathBuf,
+        storage_dir: &std::path::Path,
     ) -> Result<(Vec<CodeNode>, Vec<Vec<f32>>, String, usize)> {
         let vectors_file = storage_dir.join("vectors.json");
         if !vectors_file.exists() {

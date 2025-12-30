@@ -193,8 +193,8 @@ impl ServeCommand {
             registry_read
                 .projects
                 .values()
-                .cloned()
                 .find(|p| p.root_path == project_path_canonical)
+                .cloned()
         };
 
         if let Some(project_info) = matching_project {
@@ -234,8 +234,8 @@ impl ServeCommand {
                 registry_read
                     .projects
                     .values()
-                    .cloned()
                     .find(|p| p.root_path == project_path_canonical)
+                    .cloned()
             };
 
             if let Some(project_info) = matching_project {

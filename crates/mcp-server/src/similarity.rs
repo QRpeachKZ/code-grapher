@@ -21,6 +21,7 @@ pub enum SimilarityThreshold {
 }
 
 impl SimilarityThreshold {
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Self {
         match s.to_lowercase().as_str() {
             "near_duplicate" | "nearduplicate" | "duplicate" | "exact" => Self::NearDuplicate,

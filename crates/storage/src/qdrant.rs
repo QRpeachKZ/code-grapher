@@ -19,11 +19,11 @@ use code_grapher_core::{
 use qdrant_client::qdrant::{
     point_id::PointIdOptions, points_selector::PointsSelectorOneOf, vectors::VectorsOptions,
     vectors_config::Config, Condition, CountPointsBuilder, CreateCollectionBuilder,
-    CreateFieldIndexCollectionBuilder, DeletePointsBuilder, DenseVector, Distance, FieldType,
-    Filter, GetPointsBuilder, HnswConfigDiff, NamedVectors, PointId, PointStruct, PointsIdsList,
+    CreateFieldIndexCollectionBuilder, DeletePointsBuilder, Distance, FieldType, Filter,
+    GetPointsBuilder, HnswConfigDiff, NamedVectors, PointId, PointStruct, PointsIdsList,
     PrefetchQueryBuilder, Query, QueryPointsBuilder, ScrollPointsBuilder, SearchPointsBuilder,
     SparseVectorParamsBuilder, SparseVectorsConfigBuilder, UpsertPointsBuilder, Vector,
-    VectorInput, VectorParams, VectorParamsBuilder, Vectors, VectorsConfig,
+    VectorParams, VectorParamsBuilder, Vectors, VectorsConfig,
 };
 use qdrant_client::Qdrant;
 use serde::{Deserialize, Serialize};
@@ -1006,17 +1006,11 @@ impl VectorStore for QdrantVectorStore {
             .iter()
             .zip(embeddings.iter())
             .map(|(node, embedding)| {
-                // Use DenseVector to avoid deprecated Vector.data field
-                let dense_vector = DenseVector {
-                    data: embedding.clone(),
+                let vectors = Vectors {
+                    vectors_options: Some(VectorsOptions::Vector(Vector::new_dense(
+                        embedding.clone(),
+                    ))),
                 };
-                let vector = Vector {
-                    data: vec![],  // deprecated, leave empty
-                    indices: None,  // deprecated, for sparse vectors
-                    vectors_count: None,  // deprecated, for multi vectors
-                    vector: Some(qdrant_client::qdrant::vector::Vector::Dense(dense_vector)),
-                };
-                let vectors: Vectors = vector.into();
                 PointStruct::new(
                     Self::uuid_to_point_id(node.id),
                     vectors,

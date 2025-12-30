@@ -259,6 +259,7 @@ impl RemoteCommand {
     }
 
     /// Load provider configuration from disk.
+    #[allow(clippy::type_complexity)]
     fn load_provider_config(
         kind: GitProviderKind,
     ) -> Result<Option<(Option<String>, Option<String>, Option<String>)>> {

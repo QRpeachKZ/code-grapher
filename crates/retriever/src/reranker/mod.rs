@@ -14,9 +14,12 @@ pub use mock::MockReranker;
 pub use models::{ModelConfig, ModelDownloader};
 pub use traits::Reranker;
 
-use code_grapher_core::{resolve_env_var, CodeGrapherError, ModelBackend, RerankerConfig, Result};
+use code_grapher_core::{resolve_env_var, ModelBackend, RerankerConfig, Result};
 use std::sync::Arc;
 use tracing::info;
+
+#[cfg(not(feature = "local"))]
+use code_grapher_core::CodeGrapherError;
 
 /// Create a reranker based on configuration
 ///
