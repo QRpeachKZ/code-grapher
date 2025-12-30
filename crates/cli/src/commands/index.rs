@@ -94,7 +94,7 @@ impl IndexCommand {
                 .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
                 .unwrap_or_else(|| ".".to_string());
 
-            println!("📦 Indexing: {}", project_name);
+            eprintln!("📦 Indexing: {}", project_name);
 
             // Parse embedding model
             let embedding_model = EmbeddingModel::from_str(&self.model)
@@ -184,7 +184,7 @@ impl IndexCommand {
                     }
 
                     pb.finish_and_clear();
-                    println!("   Connected to Qdrant at {}", self.qdrant_url);
+                    eprintln!("   Connected to Qdrant at {}", self.qdrant_url);
 
                     // Set project_id for Qdrant operations
                     qdrant_store.set_project_id(&project_name);
@@ -205,7 +205,7 @@ impl IndexCommand {
             pb.finish_and_clear();
 
             if files.is_empty() {
-                println!("⚠️  No supported files found");
+                eprintln!("⚠️  No supported files found");
                 return Ok(());
             }
 
@@ -252,13 +252,13 @@ impl IndexCommand {
             }
 
             if files_to_index.is_empty() && deleted_files.is_empty() {
-                println!("✓ Index is up to date ({} files)", files.len());
+                eprintln!("✓ Index is up to date ({} files)", files.len());
                 return Ok(());
             }
 
             if files_to_index.is_empty() && !deleted_files.is_empty() {
                 // Only deletions, no new files to index
-                println!(
+                eprintln!(
                     "✓ Cleaned up {} deleted files ({} total files)",
                     deleted_files.len(),
                     files.len()
@@ -268,7 +268,7 @@ impl IndexCommand {
                 return Ok(());
             }
 
-            println!(
+            eprintln!(
                 "   {} files to index (of {} total){}",
                 files_to_index.len(),
                 files.len(),
@@ -453,7 +453,7 @@ impl IndexCommand {
 
             // Compact summary
             if endpoint_count > 0 || call_count > 0 {
-                println!(
+                eprintln!(
                     "✓ Done in {:.1}s: {} nodes, {} edges, {} files, {} endpoints, {} HTTP calls",
                     duration.as_secs_f64(),
                     all_nodes.len(),
@@ -463,7 +463,7 @@ impl IndexCommand {
                     call_count
                 );
             } else {
-                println!(
+                eprintln!(
                     "✓ Done in {:.1}s: {} nodes, {} edges, {} files",
                     duration.as_secs_f64(),
                     all_nodes.len(),
@@ -528,7 +528,7 @@ impl IndexCommand {
             return Ok(nodes);
         }
 
-        println!(
+        eprintln!(
             "   Using LLM provider: {} (model: {})",
             config.provider, config.model
         );
@@ -561,7 +561,7 @@ impl IndexCommand {
             return Ok(nodes);
         }
 
-        println!(
+        eprintln!(
             "   Generating LLM descriptions for {} chunks...",
             total_chunks
         );
@@ -610,7 +610,7 @@ impl IndexCommand {
                 generated_count, error_count
             );
         } else {
-            println!("   Generated {} semantic descriptions", generated_count);
+            eprintln!("   Generated {} semantic descriptions", generated_count);
         }
 
         Ok(nodes)

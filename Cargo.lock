@@ -1626,7 +1626,7 @@ dependencies = [
 
 [[package]]
 name = "code-grapher"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "axum 0.8.7",
@@ -1661,7 +1661,7 @@ dependencies = [
 
 [[package]]
 name = "code-grapher-core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1686,7 +1686,7 @@ dependencies = [
 
 [[package]]
 name = "code-grapher-embedder"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1711,7 +1711,7 @@ dependencies = [
 
 [[package]]
 name = "code-grapher-git-provider"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "async-trait",
  "code-grapher-core",
@@ -1731,7 +1731,7 @@ dependencies = [
 
 [[package]]
 name = "code-grapher-llm"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1750,7 +1750,7 @@ dependencies = [
 
 [[package]]
 name = "code-grapher-mcp-server"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1777,7 +1777,7 @@ dependencies = [
 
 [[package]]
 name = "code-grapher-parser"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "code-grapher-core",
@@ -1798,7 +1798,7 @@ dependencies = [
 
 [[package]]
 name = "code-grapher-retriever"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1821,7 +1821,7 @@ dependencies = [
 
 [[package]]
 name = "code-grapher-storage"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "arrow 57.1.0",

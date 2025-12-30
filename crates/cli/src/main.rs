@@ -73,6 +73,7 @@ async fn main() -> Result<()> {
         }
         Commands::Index(ref cmd) => {
             // For index command, respect --debug flag
+            // Always use stderr to avoid interfering with MCP protocol when called from serve
             let default_level = if cmd.debug || cmd.verbose {
                 "debug"
             } else {
@@ -81,7 +82,11 @@ async fn main() -> Result<()> {
             let filter =
                 EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_level));
 
-            fmt().with_env_filter(filter).with_target(false).init();
+            fmt()
+                .with_env_filter(filter)
+                .with_target(false)
+                .with_writer(std::io::stderr)
+                .init();
         }
         _ => {
             // For other commands, use normal logging with colors

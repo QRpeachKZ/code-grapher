@@ -44,3 +44,4 @@ data/
 features.json
 claude-progress.txt
 reindex-all.sh
+.env

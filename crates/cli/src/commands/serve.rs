@@ -207,42 +207,66 @@ impl ServeCommand {
             // Project not in registry, try to index it
             eprintln!("Project not found in registry. Indexing...");
 
-            use crate::commands::IndexCommand;
-            let index_cmd = IndexCommand {
-                project: self.project.clone(),
-                force: false,
-                include_deps: false,
-                model: self.model.clone(),
-                db: "qdrant".to_string(),
-                qdrant_url: "http://localhost:6334".to_string(),
-                debug: false,
-                verbose: false,
-                llm: false,
-            };
-            index_cmd.execute().await?;
+            // Check if path looks like a system directory
+            let path_str = project_path_canonical.to_string_lossy();
+            let is_system_path = path_str.contains("/usr/")
+                || path_str.contains("/etc/")
+                || path_str.contains("/var/")
+                || path_str.contains("/sys/")
+                || path_str.contains("/proc/")
+                || path_str.contains("/System/")
+                || path_str.contains("/Library/");
 
-            // Reload registry and try again
-            let reloaded_registry = ProjectRegistry::load()?;
-            {
-                let mut registry_write = project_registry_arc.write().await;
-                *registry_write = reloaded_registry;
-            }
-
-            // Now select the project
-            let matching_project = {
-                let registry_read = project_registry_arc.read().await;
-                registry_read
-                    .projects
-                    .values()
-                    .find(|p| p.root_path == project_path_canonical)
-                    .cloned()
-            };
-
-            if let Some(project_info) = matching_project {
-                eprintln!("Project indexed and selected: {}", project_info.name);
-                project_manager.select_project(&project_info.name).await?;
+            if is_system_path {
+                eprintln!("⚠️  Path looks like a system directory: {}", project_path_canonical.display());
+                eprintln!("   Skipping auto-indexing to avoid permission issues.");
+                eprintln!("   MCP server will start without project selection.");
             } else {
-                anyhow::bail!("Failed to register project after indexing");
+                use crate::commands::IndexCommand;
+                let index_cmd = IndexCommand {
+                    project: self.project.clone(),
+                    force: false,
+                    include_deps: false,
+                    model: self.model.clone(),
+                    db: "qdrant".to_string(),
+                    qdrant_url: "http://localhost:6334".to_string(),
+                    debug: false,
+                    verbose: false,
+                    llm: false,
+                };
+
+                match index_cmd.execute().await {
+                    Ok(_) => {
+                        // Reload registry and try again
+                        let reloaded_registry = ProjectRegistry::load()?;
+                        {
+                            let mut registry_write = project_registry_arc.write().await;
+                            *registry_write = reloaded_registry;
+                        }
+
+                        // Now select the project
+                        let matching_project = {
+                            let registry_read = project_registry_arc.read().await;
+                            registry_read
+                                .projects
+                                .values()
+                                .find(|p| p.root_path == project_path_canonical)
+                                .cloned()
+                        };
+
+                        if let Some(project_info) = matching_project {
+                            eprintln!("Project indexed and selected: {}", project_info.name);
+                            project_manager.select_project(&project_info.name).await?;
+                        } else {
+                            anyhow::bail!("Failed to register project after indexing");
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("⚠️  Auto-indexing failed: {}", e);
+                        eprintln!("   MCP server will start without project selection.");
+                        eprintln!("   You can manually index and select a project later.");
+                    }
+                }
             }
         }
 
