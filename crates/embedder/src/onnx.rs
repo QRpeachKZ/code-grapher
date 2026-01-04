@@ -348,6 +348,30 @@ impl OnnxEmbedder {
         // Mean pooling over sequence dimension (now using owned data)
         let embedding = self.mean_pool_raw(&shape_usize, &data_owned, attention_mask)?;
 
+        // Validate embedding dimension before returning
+        if embedding.is_empty() {
+            return Err(CodeGrapherError::EmbeddingError(
+                "Embedding vector is empty (zero length)".to_string(),
+            ));
+        }
+
+        if embedding.len() != self.config.dimensions {
+            return Err(CodeGrapherError::EmbeddingError(format!(
+                "Embedding dimension mismatch: expected {}, got {}. Shape: {:?}",
+                self.config.dimensions,
+                embedding.len(),
+                shape_usize
+            )));
+        }
+
+        // Check for zero vector (all zeros)
+        let has_non_zero = embedding.iter().any(|&x| x != 0.0);
+        if !has_non_zero {
+            return Err(CodeGrapherError::EmbeddingError(
+                "Embedding vector is all zeros (model returned zero vector)".to_string(),
+            ));
+        }
+
         // Normalize if configured
         if self.config.normalize {
             Ok(Self::normalize_vec(embedding))
@@ -375,10 +399,34 @@ impl OnnxEmbedder {
         let seq_len = shape[1];
         let hidden_size = shape[2];
 
+        // Log shape details for debugging
+        tracing::debug!(
+            "mean_pool_raw: shape={:?}, batch_size={}, seq_len={}, hidden_size={}, data.len={}, expected_data_len={}",
+            shape, batch_size, seq_len, hidden_size, data.len(), batch_size * seq_len * hidden_size
+        );
+
         if batch_size != 1 {
             return Err(CodeGrapherError::EmbeddingError(format!(
                 "Expected batch size 1, got {}",
                 batch_size
+            )));
+        }
+
+        if data.len() != batch_size * seq_len * hidden_size {
+            return Err(CodeGrapherError::EmbeddingError(format!(
+                "Data size mismatch: expected {} (1*{}*{}), got {}",
+                batch_size * seq_len * hidden_size,
+                seq_len,
+                hidden_size,
+                data.len()
+            )));
+        }
+
+        if attention_mask.len() < seq_len {
+            return Err(CodeGrapherError::EmbeddingError(format!(
+                "Attention mask too short: expected at least {}, got {}",
+                seq_len,
+                attention_mask.len()
             )));
         }
 
@@ -397,10 +445,18 @@ impl OnnxEmbedder {
             }
         }
 
-        if sum_mask > 0.0 {
-            for val in pooled.iter_mut() {
-                *val /= sum_mask;
-            }
+        if sum_mask == 0.0 {
+            warn!(
+                "Mean pooling: sum_mask=0, seq_len={}, attention_mask={:?}",
+                seq_len, attention_mask
+            );
+            return Err(CodeGrapherError::EmbeddingError(
+                "Mean pooling failed: all tokens are masked (attention_mask is all zeros)".to_string(),
+            ));
+        }
+
+        for val in pooled.iter_mut() {
+            *val /= sum_mask;
         }
 
         Ok(pooled)

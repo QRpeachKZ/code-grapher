@@ -300,6 +300,11 @@ impl QdrantVectorStore {
                 .map_err(|e| CodeGrapherError::StorageError(e.to_string()))?;
 
             debug!("Collection '{}' created successfully", self.collection_name);
+        } else {
+            debug!(
+                "Collection '{}' already exists",
+                self.collection_name
+            );
         }
 
         Ok(())
@@ -665,9 +670,15 @@ impl QdrantVectorStore {
 
                 // Build named vectors
                 let mut named_vectors = HashMap::new();
+                // BUG FIX: Use 'data' field directly instead of new_dense()
                 named_vectors.insert(
                     DENSE_VECTOR_NAME.to_string(),
-                    Vector::new_dense(chunk_emb.dense.clone()),
+                    Vector {
+                        data: chunk_emb.dense.clone(),
+                        indices: None,
+                        vectors_count: None,
+                        vector: None,
+                    },
                 );
 
                 // Add sparse vector if available and enabled
@@ -1009,10 +1020,15 @@ impl VectorStore for QdrantVectorStore {
             .iter()
             .zip(embeddings.iter())
             .map(|(node, embedding)| {
+                // BUG FIX: Vector::new_dense() has bug where it populates 'vector' field
+                // but Qdrant reads 'data' field. We must populate 'data' directly.
                 let vectors = Vectors {
-                    vectors_options: Some(VectorsOptions::Vector(Vector::new_dense(
-                        embedding.clone(),
-                    ))),
+                    vectors_options: Some(VectorsOptions::Vector(Vector {
+                        data: embedding.clone(),
+                        indices: None,
+                        vectors_count: None,
+                        vector: None,
+                    })),
                 };
                 PointStruct::new(
                     Self::uuid_to_point_id(node.id),
@@ -1318,9 +1334,15 @@ impl code_grapher_core::HybridVectorStore for QdrantVectorStore {
 
                 // Build named vectors
                 let mut named_vectors = HashMap::new();
+                // BUG FIX: Use 'data' field directly instead of new_dense()
                 named_vectors.insert(
                     DENSE_VECTOR_NAME.to_string(),
-                    Vector::new_dense(chunk_emb.dense.clone()),
+                    Vector {
+                        data: chunk_emb.dense.clone(),
+                        indices: None,
+                        vectors_count: None,
+                        vector: None,
+                    },
                 );
 
                 // Add sparse vector if available and enabled
