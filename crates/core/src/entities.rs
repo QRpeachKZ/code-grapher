@@ -198,7 +198,12 @@ pub struct CodeNode {
 impl CodeNode {
     /// Create embedding text from node (combines name, signature, docstring, and LLM descriptions)
     pub fn to_embedding_text(&self) -> String {
-        let mut parts = vec![self.qualified_name.clone()];
+        let mut parts = Vec::new();
+
+        // Add qualified_name only if non-empty
+        if !self.qualified_name.trim().is_empty() {
+            parts.push(self.qualified_name.clone());
+        }
 
         if let Some(ref doc) = self.docstring {
             parts.push(doc.clone());
@@ -210,6 +215,10 @@ impl CodeNode {
             }
             NodeKind::Class { bases, .. } if !bases.is_empty() => {
                 parts.push(format!("inherits from {}", bases.join(", ")));
+            }
+            NodeKind::Module => {
+                // Add module marker for better embedding semantics
+                parts.push(format!("module {}", self.name));
             }
             _ => {}
         }
@@ -224,7 +233,15 @@ impl CodeNode {
             }
         }
 
-        parts.join("\n")
+        let result = parts.join("\n");
+
+        // Fallback: if result is empty, use minimal representation
+        // This prevents empty embedding vectors that cause dimension errors
+        if result.trim().is_empty() {
+            format!("{}:{}", self.kind.as_str(), self.name)
+        } else {
+            result
+        }
     }
 }
 
@@ -1359,5 +1376,128 @@ impl DetectedHttpCall {
             &self.file_path,
             IntegrationRole::Consumer,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn create_test_node(
+        kind: NodeKind,
+        name: &str,
+        qualified_name: &str,
+        file_path: &str,
+    ) -> CodeNode {
+        CodeNode {
+            id: uuid::Uuid::new_v4(),
+            kind,
+            name: name.to_string(),
+            qualified_name: qualified_name.to_string(),
+            file_path: PathBuf::from(file_path),
+            span: Span {
+                start_byte: 0,
+                end_byte: 0,
+                start_line: 0,
+                end_line: 0,
+            },
+            source_code: String::new(),
+            docstring: None,
+            parsed_docstring: None,
+            file_hash: String::new(),
+            comments: None,
+            chunks: vec![],
+            branch_tag: BranchTag::Local,
+            commit_sha: None,
+            remote_url: None,
+        }
+    }
+
+    #[test]
+    fn test_to_embedding_text_with_fallback() {
+        // Test that empty node with no module marker produces fallback text
+        let node = create_test_node(
+            NodeKind::Documentation {
+                doc_type: DocType::Readme,
+                sections: vec![],
+                front_matter: None,
+                word_count: 0,
+            },
+            "test_doc",
+            "", // Empty qualified_name
+            "README.md",
+        );
+
+        let text = node.to_embedding_text();
+        // Should use fallback format: "kind:name"
+        assert_eq!(text, "documentation:test_doc");
+    }
+
+    #[test]
+    fn test_to_embedding_text_with_whitespace_only() {
+        // Test that whitespace-only qualified_name produces fallback
+        let node = create_test_node(
+            NodeKind::Documentation {
+                doc_type: DocType::Readme,
+                sections: vec![],
+                front_matter: None,
+                word_count: 0,
+            },
+            "test_doc",
+            "   \n\t  ", // Only whitespace
+            "README.md",
+        );
+
+        let text = node.to_embedding_text();
+        // Should use fallback format
+        assert_eq!(text, "documentation:test_doc");
+    }
+
+    #[test]
+    fn test_to_embedding_text_module_with_marker() {
+        // Test that Module nodes get the "module {name}" marker
+        let node = create_test_node(NodeKind::Module, "my_module", "my_module", "my_module.py");
+
+        let text = node.to_embedding_text();
+        // Should include "module my_module"
+        assert!(text.contains("my_module"));
+        assert!(text.contains("module my_module"));
+    }
+
+    #[test]
+    fn test_to_embedding_text_normal_case() {
+        // Test normal case with docstring and signature
+        let node = CodeNode {
+            id: uuid::Uuid::new_v4(),
+            kind: NodeKind::Function {
+                signature: "def foo(a: int) -> bool".to_string(),
+                is_async: false,
+                decorators: vec![],
+            },
+            name: "foo".to_string(),
+            qualified_name: "module.foo".to_string(),
+            file_path: PathBuf::from("module.py"),
+            span: Span {
+                start_byte: 0,
+                end_byte: 100,
+                start_line: 1,
+                end_line: 5,
+            },
+            source_code: "def foo(a: int) -> bool: pass".to_string(),
+            docstring: Some("Test function".to_string()),
+            parsed_docstring: None,
+            file_hash: String::new(),
+            comments: None,
+            chunks: vec![],
+            branch_tag: BranchTag::Local,
+            commit_sha: None,
+            remote_url: None,
+        };
+
+        let text = node.to_embedding_text();
+        assert!(text.contains("module.foo"));
+        assert!(text.contains("Test function"));
+        assert!(text.contains("def foo(a: int) -> bool"));
     }
 }

@@ -35,7 +35,18 @@ impl MarkdownParser {
             .to_string_lossy()
             .replace(['/', '\\'], ".")
             .trim_end_matches(".md")
+            .trim_matches('.')
             .to_string();
+
+        // Fallback: use file_stem if qualified_name is empty
+        let qualified_name = if qualified_name.is_empty() {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("unknown")
+                .to_string()
+        } else {
+            qualified_name
+        };
 
         let name = path
             .file_stem()
@@ -263,5 +274,49 @@ tags:
         } else {
             panic!("Expected Documentation node");
         }
+    }
+
+    #[test]
+    fn test_qualified_name_with_dot_md_filename() {
+        // Test that .md extension is properly trimmed
+        let content = "# Test";
+        let node = MarkdownParser::parse_file(Path::new(".README.md"), content).unwrap();
+
+        // After stripping ".md" and trimming dots, should get "README"
+        assert_eq!(node.qualified_name, "README");
+    }
+
+    #[test]
+    fn test_qualified_name_with_nested_path() {
+        // Test nested path handling
+        let content = "# Test";
+        let node = MarkdownParser::parse_file(Path::new("docs/guide/intro.md"), content).unwrap();
+
+        // Should convert slashes to dots and strip .md
+        assert_eq!(node.qualified_name, "docs.guide.intro");
+    }
+
+    #[test]
+    fn test_qualified_name_fallback_for_dots_only() {
+        // Test edge case: path with only dots after stripping
+        let content = "# Test";
+        let node = MarkdownParser::parse_file(Path::new("....md"), content).unwrap();
+
+        // After stripping ".md" from "....md", we get "..."
+        // After trim_matches('.'), we get ""
+        // file_stem of "....md" is also "..."
+        // So qualified_name will be "..."
+        assert_eq!(node.name, "...");
+        assert_eq!(node.qualified_name, "...");
+    }
+
+    #[test]
+    fn test_qualified_name_empty_after_trim() {
+        // Test that empty qualified_name gets fallback
+        let content = "# Test";
+        let node = MarkdownParser::parse_file(Path::new("./.md"), content).unwrap();
+
+        // Should have non-empty qualified_name via fallback
+        assert!(!node.qualified_name.is_empty() || node.name == "unknown");
     }
 }

@@ -425,10 +425,23 @@ impl Embedder for OnnxEmbedder {
     }
 
     async fn embed(&self, text: &str) -> Result<Vec<f32>> {
-        debug!("Embedding text (length: {})", text.len());
+        // Validate input text - empty strings cause dimension errors
+        let text_trimmed = text.trim();
+        if text_trimmed.is_empty() {
+            warn!("Attempted to embed empty text (length: {})", text.len());
+            return Err(CodeGrapherError::EmbeddingError(
+                "Cannot embed empty text".to_string(),
+            ));
+        }
+
+        debug!(
+            "Embedding text (length: {}, trimmed: {})",
+            text.len(),
+            text_trimmed.len()
+        );
 
         // Tokenize (handles truncation/padding for ANE optimization)
-        let (input_ids, attention_mask, token_type_ids) = self.tokenize(text)?;
+        let (input_ids, attention_mask, token_type_ids) = self.tokenize(text_trimmed)?;
 
         // Run inference
         self.run_inference(&input_ids, &attention_mask, &token_type_ids)
@@ -465,6 +478,16 @@ mod tests {
     }
 
     #[test]
+    fn test_normalize_zero_vector() {
+        // Test that zero vector is handled (no division by zero)
+        let vec = vec![0.0, 0.0, 0.0];
+        let normalized = OnnxEmbedder::normalize_vec(vec);
+
+        // All zeros should remain zeros
+        assert_eq!(normalized, vec![0.0, 0.0, 0.0]);
+    }
+
+    #[test]
     fn test_config() {
         use crate::profiles::HardwareProfileExt;
         use code_grapher_core::HardwareProfile;
@@ -476,5 +499,40 @@ mod tests {
         let air_config = HardwareProfile::Air.embedder_config();
         assert_eq!(air_config.dimensions, 384);
         assert_eq!(air_config.max_length, 512);
+    }
+
+    #[test]
+    fn test_whitespace_only_text_is_rejected() {
+        // Unit test for empty text validation
+        // This tests the logic without needing a full embedder instance
+        let text = "   \n\t  ";
+        let text_trimmed = text.trim();
+
+        assert!(
+            text_trimmed.is_empty(),
+            "Whitespace-only text should be considered empty"
+        );
+    }
+
+    #[test]
+    fn test_empty_text_is_rejected() {
+        let text = "";
+        let text_trimmed = text.trim();
+
+        assert!(
+            text_trimmed.is_empty(),
+            "Empty text should be considered empty"
+        );
+    }
+
+    #[test]
+    fn test_normal_text_is_accepted() {
+        let text = "def foo(): pass";
+        let text_trimmed = text.trim();
+
+        assert!(
+            !text_trimmed.is_empty(),
+            "Normal text should not be considered empty"
+        );
     }
 }

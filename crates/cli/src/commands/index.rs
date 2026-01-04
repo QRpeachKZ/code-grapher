@@ -2,8 +2,8 @@ use anyhow::Result;
 use chrono::Utc;
 use clap::Args;
 use code_grapher_core::{
-    CodeNode, GraphStore, IntegrationLink, IntegrationRole, ProjectInfo, ProjectRegistry,
-    TextStore, VectorBackend, VectorStore,
+    CodeGrapherError, CodeNode, GraphStore, IntegrationLink, IntegrationRole, ProjectInfo,
+    ProjectRegistry, TextStore, VectorBackend, VectorStore,
 };
 #[cfg(feature = "local")]
 use code_grapher_embedder::create_embedder;
@@ -389,6 +389,27 @@ impl IndexCommand {
                 pb.inc(chunk.len() as u64);
             }
             pb.finish_and_clear();
+
+            // Validate embeddings before storage - detect zero vectors early
+            self.debug_log("Validating embeddings...");
+            for (node, embedding) in all_nodes.iter().zip(embeddings.iter()) {
+                // Check for zero vector (L2 norm == 0)
+                let norm: f32 = embedding.iter().map(|x| x * x).sum::<f32>().sqrt();
+                if norm == 0.0 {
+                    let embedding_text = node.to_embedding_text();
+                    return Err(CodeGrapherError::EmbeddingError(format!(
+                        "Zero-length embedding vector for node '{}' ({}). Embedding text length: '{}'",
+                        node.qualified_name,
+                        node.file_path.display(),
+                        embedding_text.len()
+                    )).into());
+                }
+            }
+
+            self.debug_log(&format!(
+                "All {} embeddings validated (non-zero vectors)",
+                embeddings.len()
+            ));
 
             // Clear old data before storing new (only in force mode)
             // This is done here (after parsing/embedding) to avoid data loss if indexing fails

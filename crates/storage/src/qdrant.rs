@@ -16,6 +16,7 @@ use code_grapher_core::{
     chunking::CodeChunk, CodeGrapherError, CodeNode, NodeId, NodeKind, Result, SearchResult,
     SparseEmbedding, VectorStore,
 };
+use qdrant_client::config::QdrantConfig;
 use qdrant_client::qdrant::{
     point_id::PointIdOptions, points_selector::PointsSelectorOneOf, vectors::VectorsOptions,
     vectors_config::Config, Condition, CountPointsBuilder, CreateCollectionBuilder,
@@ -25,7 +26,6 @@ use qdrant_client::qdrant::{
     SparseVectorParamsBuilder, SparseVectorsConfigBuilder, UpsertPointsBuilder, Vector,
     VectorParams, VectorParamsBuilder, Vectors, VectorsConfig,
 };
-use qdrant_client::config::QdrantConfig;
 use qdrant_client::Qdrant;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -202,8 +202,8 @@ impl QdrantVectorStore {
     pub async fn new(url: &str, collection_name: Option<&str>, dimension: usize) -> Result<Self> {
         let config = QdrantConfig::from_url(url).skip_compatibility_check();
 
-        let client = Qdrant::new(config)
-            .map_err(|e| CodeGrapherError::StorageError(e.to_string()))?;
+        let client =
+            Qdrant::new(config).map_err(|e| CodeGrapherError::StorageError(e.to_string()))?;
 
         let collection = collection_name.unwrap_or(DEFAULT_COLLECTION).to_string();
 

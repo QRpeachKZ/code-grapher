@@ -218,7 +218,10 @@ impl ServeCommand {
                 || path_str.contains("/Library/");
 
             if is_system_path {
-                eprintln!("⚠️  Path looks like a system directory: {}", project_path_canonical.display());
+                eprintln!(
+                    "⚠️  Path looks like a system directory: {}",
+                    project_path_canonical.display()
+                );
                 eprintln!("   Skipping auto-indexing to avoid permission issues.");
                 eprintln!("   MCP server will start without project selection.");
             } else {
