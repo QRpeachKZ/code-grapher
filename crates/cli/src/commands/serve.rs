@@ -5,9 +5,9 @@ use code_grapher_core::config::AppConfig;
 use code_grapher_core::ProjectRegistry;
 #[cfg(feature = "local")]
 use code_grapher_embedder::create_embedder;
-use code_grapher_embedder::EmbeddingModel;
+use code_grapher_embedder::{create_embedder_from_config, EmbeddingModel};
 use code_grapher_mcp_server::{
-    health_router, HealthChecker, ProjectManager, StdioServer, ToolRegistry,
+    health_router, mcp_router, HealthChecker, ProjectManager, StdioServer, ToolRegistry,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -109,15 +109,59 @@ impl ServeCommand {
 
         let app_config = Arc::new(app_config);
 
+        // Load project registry
+        let project_registry = match ProjectRegistry::load() {
+            Ok(registry) => {
+                eprintln!("Loaded {} projects from registry", registry.len());
+                registry
+            }
+            Err(e) => {
+                eprintln!(
+                    "Failed to load project registry: {}, using empty registry",
+                    e
+                );
+                ProjectRegistry::new()
+            }
+        };
+
+        let project_registry_arc = Arc::new(RwLock::new(project_registry));
+
+        // Create embedder from config (supports both local and HTTP backends)
+        let embedder = create_embedder_from_config(&app_config.embedding).await?;
+
+        eprintln!(
+            "Embedder created: {} ({} dimensions)",
+            app_config.embedding.model.as_str(),
+            embedder.dimension()
+        );
+
+        // Create ProjectManager for multi-project support
+        let project_manager = ProjectManager::new(
+            project_registry_arc.clone(),
+            embedder.clone(),
+            3, // max 3 projects loaded at once
+        );
+
+        let project_manager_arc = Arc::new(project_manager);
+
+        // Create tool registry with ProjectManager
+        let tool_registry = Arc::new(ToolRegistry::new(
+            embedder,
+            project_manager_arc.clone(),
+            project_registry_arc,
+        ));
+
+        eprintln!("Tool registry initialized with {} tools", tool_registry.list_tools().len());
+
         // Create health checker
         let health_checker = Arc::new(HealthChecker::new(app_config.clone()));
 
-        // Build router with health endpoints
+        // Build router with health endpoints AND MCP tools
         let app = Router::new()
             // Health endpoints: /health, /ready
             .merge(health_router(health_checker))
-            // TODO: Add MCP tool endpoints in future phases
-            // .route("/mcp/v1/tools", post(handle_tool_call))
+            // MCP JSON-RPC endpoint: POST /mcp
+            .merge(mcp_router(tool_registry))
             // Middleware
             .layer(TraceLayer::new_for_http())
             .layer(
@@ -132,9 +176,10 @@ impl ServeCommand {
         let listener = tokio::net::TcpListener::bind(&addr).await?;
 
         eprintln!("HTTP server listening on http://{}", addr);
-        eprintln!("Health endpoints:");
-        eprintln!("  GET http://{}:{}/health - Liveness probe", host, port);
-        eprintln!("  GET http://{}:{}/ready  - Readiness probe", host, port);
+        eprintln!("Endpoints:");
+        eprintln!("  GET  http://{}:{}/health - Liveness probe", host, port);
+        eprintln!("  GET  http://{}:{}/ready  - Readiness probe", host, port);
+        eprintln!("  POST http://{}:{}/mcp    - MCP JSON-RPC endpoint", host, port);
 
         axum::serve(listener, app).await?;
         Ok(())

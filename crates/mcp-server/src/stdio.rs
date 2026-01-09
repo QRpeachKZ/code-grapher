@@ -1,3 +1,4 @@
+use crate::handler::{handle_notification, is_notification, route_request, McpRequestHandler};
 use crate::protocol::{JsonRpcRequest, JsonRpcResponse, ToolResult};
 use crate::tools::ToolRegistry;
 use serde_json::{json, Value};
@@ -42,22 +43,14 @@ impl StdioServer {
             };
 
             // Check if this is a notification (no id field) or a request (has id)
-            if request.id.is_none() {
+            if is_notification(&request) {
                 // This is a notification - handle it but don't send a response
-                info!("Received notification: {}", request.method);
-                match request.method.as_str() {
-                    "notifications/initialized" => {
-                        info!("Client initialized successfully");
-                    }
-                    _ => {
-                        info!("Unknown notification: {}", request.method);
-                    }
-                }
+                handle_notification(&request.method);
                 continue;
             }
 
             // This is a request - handle it and send a response
-            let response = self.handle_request(request).await;
+            let response = route_request(self, request).await;
 
             let response_json = serde_json::to_string(&response)?;
             writeln!(stdout, "{}", response_json)?;
@@ -66,18 +59,12 @@ impl StdioServer {
 
         Ok(())
     }
+}
 
+// Implement McpRequestHandler trait for StdioServer
+impl McpRequestHandler for StdioServer {
     async fn handle_request(&self, request: JsonRpcRequest) -> JsonRpcResponse {
-        match request.method.as_str() {
-            "initialize" => self.handle_initialize(request.id),
-            "tools/list" => self.handle_list_tools(request.id),
-            "tools/call" => self.handle_call_tool(request.id, request.params).await,
-            _ => JsonRpcResponse::error(
-                request.id,
-                -32601,
-                format!("Method not found: {}", request.method),
-            ),
-        }
+        route_request(self, request).await
     }
 
     fn handle_initialize(&self, id: Option<Value>) -> JsonRpcResponse {
