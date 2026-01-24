@@ -43,3 +43,5 @@ data/
 # Claude agent system
 features.json
 claude-progress.txt
+reindex-all.sh
+.env

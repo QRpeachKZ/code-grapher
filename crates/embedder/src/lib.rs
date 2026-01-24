@@ -67,6 +67,7 @@ impl EmbeddingModel {
     }
 
     /// Parse from string
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Result<Self> {
         match s.to_lowercase().as_str() {
             "bge-small" => Ok(EmbeddingModel::BgeSmall),
@@ -321,7 +322,10 @@ pub async fn create_embedder_with_fallback(
                         Ok(embedder)
                     }
                     Err(e) => {
-                        tracing::warn!("Primary HTTP embedder failed verification: {}, trying fallback", e);
+                        tracing::warn!(
+                            "Primary HTTP embedder failed verification: {}, trying fallback",
+                            e
+                        );
                         create_embedder_from_config(fallback_config).await
                     }
                 }

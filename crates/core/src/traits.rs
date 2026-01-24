@@ -172,6 +172,8 @@ pub struct HybridSearchFilters {
     pub min_line: Option<u32>,
     /// Filter by maximum line number
     pub max_line: Option<u32>,
+    /// Filter by branch tag (main, develop, local)
+    pub branch_tag: Option<String>,
 }
 
 /// Result from hybrid chunk-level search

@@ -23,6 +23,7 @@ code-grapher-storage = { workspace = true }
 code-grapher-retriever = { workspace = true, default-features = false }
 code-grapher-mcp-server = { workspace = true }
 code-grapher-llm = { workspace = true }
+code-grapher-git-provider = { workspace = true }
 
 # Async
 tokio = { workspace = true }
@@ -67,3 +68,6 @@ tempfile = { workspace = true }
 
 # UUID
 uuid = { workspace = true }
+
+# URL parsing
+url = { workspace = true }

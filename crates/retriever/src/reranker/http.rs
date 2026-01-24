@@ -89,9 +89,7 @@ impl HttpReranker {
                 CodeGrapherError::RerankingError(format!("Failed to create HTTP client: {}", e))
             })?;
 
-        let model_name = model
-            .clone()
-            .unwrap_or_else(|| "http-reranker".to_string());
+        let model_name = model.clone().unwrap_or_else(|| "http-reranker".to_string());
 
         Ok(Self {
             client,
@@ -162,7 +160,11 @@ impl HttpReranker {
             req_builder = req_builder.header("Authorization", format!("Bearer {}", key));
         }
 
-        debug!("Sending rerank request to {} with {} documents", self.url, documents.len());
+        debug!(
+            "Sending rerank request to {} with {} documents",
+            self.url,
+            documents.len()
+        );
 
         let response = req_builder.send().await.map_err(|e| {
             CodeGrapherError::RerankingError(format!("HTTP rerank request failed: {}", e))
@@ -182,9 +184,11 @@ impl HttpReranker {
         })?;
 
         let mut results: Vec<(usize, f32)> = match api_response {
-            ApiRerankResponse::Structured(resp) => {
-                resp.results.into_iter().map(|r| (r.index, r.score)).collect()
-            }
+            ApiRerankResponse::Structured(resp) => resp
+                .results
+                .into_iter()
+                .map(|r| (r.index, r.score))
+                .collect(),
             ApiRerankResponse::TeiArray(items) => {
                 items.into_iter().map(|r| (r.index, r.score)).collect()
             }
@@ -240,10 +244,7 @@ impl Reranker for HttpReranker {
         );
 
         // Extract document texts for scoring
-        let documents: Vec<String> = candidates
-            .iter()
-            .map(Self::extract_document_text)
-            .collect();
+        let documents: Vec<String> = candidates.iter().map(Self::extract_document_text).collect();
 
         // Get rerank scores
         let ranked_indices = self.rerank_documents(query, &documents, top_k).await?;
@@ -306,6 +307,9 @@ mod tests {
                 file_hash: String::new(),
                 comments: None,
                 chunks: Vec::new(),
+                branch_tag: code_grapher_core::BranchTag::default(),
+                commit_sha: None,
+                remote_url: None,
             },
             score,
         }
@@ -360,7 +364,8 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let reranker = HttpReranker::with_defaults(format!("{}/rerank", mock_server.uri())).unwrap();
+        let reranker =
+            HttpReranker::with_defaults(format!("{}/rerank", mock_server.uri())).unwrap();
 
         let candidates = vec![
             create_test_result("func_a", 0.5),
@@ -383,7 +388,8 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let reranker = HttpReranker::with_defaults(format!("{}/rerank", mock_server.uri())).unwrap();
+        let reranker =
+            HttpReranker::with_defaults(format!("{}/rerank", mock_server.uri())).unwrap();
 
         let candidates = vec![
             create_test_result("func_a", 0.5),
@@ -400,8 +406,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_http_reranker_empty_candidates() {
-        let reranker = HttpReranker::with_defaults("http://localhost:9999/rerank".to_string())
-            .unwrap();
+        let reranker =
+            HttpReranker::with_defaults("http://localhost:9999/rerank".to_string()).unwrap();
 
         let result = reranker.rerank("test query", vec![], 10).await.unwrap();
         assert!(result.is_empty());
@@ -417,7 +423,8 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let reranker = HttpReranker::with_defaults(format!("{}/rerank", mock_server.uri())).unwrap();
+        let reranker =
+            HttpReranker::with_defaults(format!("{}/rerank", mock_server.uri())).unwrap();
 
         let candidates = vec![create_test_result("func_a", 0.5)];
 
@@ -450,8 +457,8 @@ mod tests {
 
     #[test]
     fn test_is_loaded() {
-        let reranker = HttpReranker::with_defaults("http://localhost:8080/rerank".to_string())
-            .unwrap();
+        let reranker =
+            HttpReranker::with_defaults("http://localhost:8080/rerank".to_string()).unwrap();
 
         assert!(reranker.is_loaded());
     }

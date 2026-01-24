@@ -271,7 +271,7 @@ impl BenchmarkCommand {
             // Calculate recall at different k
             if !result_ids.is_empty() && !ground_truth_ids.is_empty() {
                 let top1_in_gt =
-                    if result_ids.len() >= 1 && ground_truth_ids.contains(&result_ids[0]) {
+                    if !result_ids.is_empty() && ground_truth_ids.contains(&result_ids[0]) {
                         1.0
                     } else {
                         0.0
@@ -330,6 +330,9 @@ impl BenchmarkCommand {
                 file_hash: "abc123".to_string(),
                 comments: None,
                 chunks: Vec::new(),
+                branch_tag: code_grapher_core::BranchTag::default(),
+                commit_sha: None,
+                remote_url: None,
             })
             .collect();
 

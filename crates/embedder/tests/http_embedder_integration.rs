@@ -9,7 +9,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 /// Generate a fake embedding vector of given dimension
 fn fake_embedding(dimension: usize, seed: f32) -> Vec<f32> {
-    (0..dimension).map(|i| (i as f32 * 0.001 + seed) % 1.0).collect()
+    (0..dimension)
+        .map(|i| (i as f32 * 0.001 + seed) % 1.0)
+        .collect()
 }
 
 #[tokio::test]
@@ -71,14 +73,8 @@ async fn test_openai_format_batch() {
         .mount(&mock_server)
         .await;
 
-    let embedder = HttpEmbedder::new(
-        format!("{}/embed", mock_server.uri()),
-        None,
-        None,
-        1024,
-        30,
-    )
-    .unwrap();
+    let embedder =
+        HttpEmbedder::new(format!("{}/embed", mock_server.uri()), None, None, 1024, 30).unwrap();
 
     let texts = vec![
         "first text".to_string(),
@@ -155,14 +151,8 @@ async fn test_tei_format() {
         .mount(&mock_server)
         .await;
 
-    let embedder = HttpEmbedder::new(
-        format!("{}/embed", mock_server.uri()),
-        None,
-        None,
-        384,
-        30,
-    )
-    .unwrap();
+    let embedder =
+        HttpEmbedder::new(format!("{}/embed", mock_server.uri()), None, None, 384, 30).unwrap();
 
     let texts = vec!["first".to_string(), "second".to_string()];
     let results = embedder.embed_batch(&texts).await.unwrap();
@@ -290,14 +280,8 @@ async fn test_health_check_success() {
         .mount(&mock_server)
         .await;
 
-    let embedder = HttpEmbedder::new(
-        format!("{}/embed", mock_server.uri()),
-        None,
-        None,
-        384,
-        30,
-    )
-    .unwrap();
+    let embedder =
+        HttpEmbedder::new(format!("{}/embed", mock_server.uri()), None, None, 384, 30).unwrap();
 
     let healthy = embedder.health_check().await.unwrap();
     assert!(healthy);
@@ -319,14 +303,8 @@ async fn test_health_check_fallback_to_embed() {
         .mount(&mock_server)
         .await;
 
-    let embedder = HttpEmbedder::new(
-        format!("{}/embed", mock_server.uri()),
-        None,
-        None,
-        384,
-        30,
-    )
-    .unwrap();
+    let embedder =
+        HttpEmbedder::new(format!("{}/embed", mock_server.uri()), None, None, 384, 30).unwrap();
 
     let healthy = embedder.health_check().await.unwrap();
     assert!(healthy);
@@ -334,14 +312,8 @@ async fn test_health_check_fallback_to_embed() {
 
 #[tokio::test]
 async fn test_dimension_accessor() {
-    let embedder = HttpEmbedder::new(
-        "http://example.com/embed".to_string(),
-        None,
-        None,
-        1024,
-        30,
-    )
-    .unwrap();
+    let embedder =
+        HttpEmbedder::new("http://example.com/embed".to_string(), None, None, 1024, 30).unwrap();
 
     assert_eq!(embedder.dimension(), 1024);
 }

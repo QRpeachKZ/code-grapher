@@ -101,6 +101,67 @@ impl NodeKind {
     }
 }
 
+/// Branch tag for filtering indexed code by branch type.
+///
+/// This allows searching code from specific branch categories
+/// (main branch, development branch, or local indexing).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BranchTag {
+    /// Main branch (main or master)
+    #[default]
+    Main,
+    /// Development branch (develop, dev, development)
+    Develop,
+    /// Local indexing (current branch, whatever it is)
+    Local,
+}
+
+impl BranchTag {
+    /// Returns possible branch names for this tag.
+    #[must_use]
+    pub const fn branch_names(&self) -> &[&str] {
+        match self {
+            Self::Main => &["main", "master"],
+            Self::Develop => &["develop", "dev", "development"],
+            Self::Local => &[],
+        }
+    }
+
+    /// Determines tag from branch name.
+    #[must_use]
+    pub fn from_branch_name(name: &str) -> Self {
+        match name {
+            "main" | "master" => Self::Main,
+            "develop" | "dev" | "development" => Self::Develop,
+            _ => Self::Local,
+        }
+    }
+}
+
+impl std::fmt::Display for BranchTag {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Main => write!(f, "main"),
+            Self::Develop => write!(f, "develop"),
+            Self::Local => write!(f, "local"),
+        }
+    }
+}
+
+impl std::str::FromStr for BranchTag {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_lowercase().as_str() {
+            "main" | "master" => Ok(Self::Main),
+            "develop" | "dev" | "development" => Ok(Self::Develop),
+            "local" => Ok(Self::Local),
+            _ => Err(format!("Unknown branch tag: {}", s)),
+        }
+    }
+}
+
 /// A node in the code graph
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CodeNode {
@@ -119,12 +180,30 @@ pub struct CodeNode {
     /// AST-based chunks of the source code
     #[serde(default)]
     pub chunks: Vec<CodeChunk>,
+
+    /// Branch tag for filtering (main/develop/local)
+    /// Default is Local for local indexing
+    #[serde(default)]
+    pub branch_tag: BranchTag,
+
+    /// Commit SHA (for remote repositories)
+    #[serde(default)]
+    pub commit_sha: Option<String>,
+
+    /// Remote URL (if indexed from remote repository)
+    #[serde(default)]
+    pub remote_url: Option<String>,
 }
 
 impl CodeNode {
     /// Create embedding text from node (combines name, signature, docstring, and LLM descriptions)
     pub fn to_embedding_text(&self) -> String {
-        let mut parts = vec![self.qualified_name.clone()];
+        let mut parts = Vec::new();
+
+        // Add qualified_name only if non-empty
+        if !self.qualified_name.trim().is_empty() {
+            parts.push(self.qualified_name.clone());
+        }
 
         if let Some(ref doc) = self.docstring {
             parts.push(doc.clone());
@@ -136,6 +215,10 @@ impl CodeNode {
             }
             NodeKind::Class { bases, .. } if !bases.is_empty() => {
                 parts.push(format!("inherits from {}", bases.join(", ")));
+            }
+            NodeKind::Module => {
+                // Add module marker for better embedding semantics
+                parts.push(format!("module {}", self.name));
             }
             _ => {}
         }
@@ -150,7 +233,15 @@ impl CodeNode {
             }
         }
 
-        parts.join("\n")
+        let result = parts.join("\n");
+
+        // Fallback: if result is empty, use minimal representation
+        // This prevents empty embedding vectors that cause dimension errors
+        if result.trim().is_empty() {
+            format!("{}:{}", self.kind.as_str(), self.name)
+        } else {
+            result
+        }
     }
 }
 
@@ -1285,5 +1376,128 @@ impl DetectedHttpCall {
             &self.file_path,
             IntegrationRole::Consumer,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn create_test_node(
+        kind: NodeKind,
+        name: &str,
+        qualified_name: &str,
+        file_path: &str,
+    ) -> CodeNode {
+        CodeNode {
+            id: uuid::Uuid::new_v4(),
+            kind,
+            name: name.to_string(),
+            qualified_name: qualified_name.to_string(),
+            file_path: PathBuf::from(file_path),
+            span: Span {
+                start_byte: 0,
+                end_byte: 0,
+                start_line: 0,
+                end_line: 0,
+            },
+            source_code: String::new(),
+            docstring: None,
+            parsed_docstring: None,
+            file_hash: String::new(),
+            comments: None,
+            chunks: vec![],
+            branch_tag: BranchTag::Local,
+            commit_sha: None,
+            remote_url: None,
+        }
+    }
+
+    #[test]
+    fn test_to_embedding_text_with_fallback() {
+        // Test that empty node with no module marker produces fallback text
+        let node = create_test_node(
+            NodeKind::Documentation {
+                doc_type: DocType::Readme,
+                sections: vec![],
+                front_matter: None,
+                word_count: 0,
+            },
+            "test_doc",
+            "", // Empty qualified_name
+            "README.md",
+        );
+
+        let text = node.to_embedding_text();
+        // Should use fallback format: "kind:name"
+        assert_eq!(text, "documentation:test_doc");
+    }
+
+    #[test]
+    fn test_to_embedding_text_with_whitespace_only() {
+        // Test that whitespace-only qualified_name produces fallback
+        let node = create_test_node(
+            NodeKind::Documentation {
+                doc_type: DocType::Readme,
+                sections: vec![],
+                front_matter: None,
+                word_count: 0,
+            },
+            "test_doc",
+            "   \n\t  ", // Only whitespace
+            "README.md",
+        );
+
+        let text = node.to_embedding_text();
+        // Should use fallback format
+        assert_eq!(text, "documentation:test_doc");
+    }
+
+    #[test]
+    fn test_to_embedding_text_module_with_marker() {
+        // Test that Module nodes get the "module {name}" marker
+        let node = create_test_node(NodeKind::Module, "my_module", "my_module", "my_module.py");
+
+        let text = node.to_embedding_text();
+        // Should include "module my_module"
+        assert!(text.contains("my_module"));
+        assert!(text.contains("module my_module"));
+    }
+
+    #[test]
+    fn test_to_embedding_text_normal_case() {
+        // Test normal case with docstring and signature
+        let node = CodeNode {
+            id: uuid::Uuid::new_v4(),
+            kind: NodeKind::Function {
+                signature: "def foo(a: int) -> bool".to_string(),
+                is_async: false,
+                decorators: vec![],
+            },
+            name: "foo".to_string(),
+            qualified_name: "module.foo".to_string(),
+            file_path: PathBuf::from("module.py"),
+            span: Span {
+                start_byte: 0,
+                end_byte: 100,
+                start_line: 1,
+                end_line: 5,
+            },
+            source_code: "def foo(a: int) -> bool: pass".to_string(),
+            docstring: Some("Test function".to_string()),
+            parsed_docstring: None,
+            file_hash: String::new(),
+            comments: None,
+            chunks: vec![],
+            branch_tag: BranchTag::Local,
+            commit_sha: None,
+            remote_url: None,
+        };
+
+        let text = node.to_embedding_text();
+        assert!(text.contains("module.foo"));
+        assert!(text.contains("Test function"));
+        assert!(text.contains("def foo(a: int) -> bool"));
     }
 }

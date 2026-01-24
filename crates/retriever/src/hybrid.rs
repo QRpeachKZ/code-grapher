@@ -1,6 +1,6 @@
 use crate::fusion::ReciprocalRankFusion;
 use crate::reranker::Reranker;
-use code_grapher_core::{Embedder, Result, SearchResult, TextStore, VectorStore};
+use code_grapher_core::{BranchTag, Embedder, Result, SearchResult, TextStore, VectorStore};
 use std::sync::Arc;
 
 /// Hybrid search combining BM25 lexical search with semantic vector search
@@ -167,6 +167,46 @@ impl<'a> HybridSearch<'a> {
 
         Ok(fused.into_iter().take(final_k).collect())
     }
+
+    /// Search with branch tag filtering
+    ///
+    /// Performs hybrid search and filters results by branch tag.
+    ///
+    /// # Arguments
+    /// * `query` - Search query string
+    /// * `branch_tag` - Optional branch tag to filter results (main, develop, local)
+    /// * `k` - Number of results to return
+    ///
+    /// # Returns
+    /// Top k results filtered by branch tag (if specified)
+    pub async fn search_with_branch(
+        &self,
+        query: &str,
+        branch_tag: Option<BranchTag>,
+        k: usize,
+    ) -> Result<Vec<SearchResult>> {
+        // Fetch more results to account for filtering
+        let fetch_k = if branch_tag.is_some() {
+            (k * 3).max(50) // Fetch more to ensure enough results after filtering
+        } else {
+            k
+        };
+
+        let results = self.search(query, fetch_k).await?;
+
+        // Filter by branch tag if specified
+        let filtered = if let Some(tag) = branch_tag {
+            results
+                .into_iter()
+                .filter(|r| r.node.branch_tag == tag)
+                .take(k)
+                .collect()
+        } else {
+            results.into_iter().take(k).collect()
+        };
+
+        Ok(filtered)
+    }
 }
 
 #[cfg(test)]
@@ -256,10 +296,7 @@ mod tests {
             Ok(())
         }
 
-        async fn delete_by_file_paths(
-            &self,
-            _file_paths: &[std::path::PathBuf],
-        ) -> Result<usize> {
+        async fn delete_by_file_paths(&self, _file_paths: &[std::path::PathBuf]) -> Result<usize> {
             Ok(0)
         }
     }
@@ -331,6 +368,9 @@ mod tests {
             file_hash: String::new(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         }
     }
 

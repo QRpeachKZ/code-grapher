@@ -571,6 +571,9 @@ mod tests {
             file_hash: String::new(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: crate::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         }
     }
 }

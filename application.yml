@@ -52,3 +52,19 @@ indexing:
 logging:
   level: info  # trace | debug | info | warn | error
   format: pretty  # json | pretty
+
+# Git provider configuration for remote repository indexing
+# Tokens can be specified directly or via environment variables
+git:
+  # GitHub (github.com or GitHub Enterprise)
+  github_token: ${GITHUB_TOKEN}  # Personal Access Token
+  github_url: ${GITHUB_API_URL}  # Optional: for GitHub Enterprise (e.g., https://github.mycompany.com/api/v3)
+
+  # GitLab (gitlab.com or self-hosted)
+  gitlab_token: ${GITLAB_TOKEN}  # Personal Access Token
+  gitlab_url: ${GITLAB_URL}  # Optional: for self-hosted (e.g., https://gitlab.mycompany.com)
+
+  # Bitbucket (bitbucket.org or Bitbucket Server)
+  bitbucket_username: ${BITBUCKET_USERNAME}
+  bitbucket_app_password: ${BITBUCKET_APP_PASSWORD}  # App Password, not regular password
+  bitbucket_url: ${BITBUCKET_URL}  # Optional: for Bitbucket Server

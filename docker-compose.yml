@@ -8,16 +8,10 @@ services:
       - "3000:3000"
     environment:
       - RUST_LOG=info
-      - QDRANT_URL=http://qdrant:6333
-      - EMBEDDING_URL=${EMBEDDING_URL:-http://host.docker.internal:8080/embed}
-      - EMBEDDING_API_KEY=${EMBEDDING_API_KEY}
-      - RERANKER_URL=${RERANKER_URL:-http://host.docker.internal:8081/rerank}
-      - RERANKER_API_KEY=${RERANKER_API_KEY}
-      - LLM_URL=${LLM_URL:-http://host.docker.internal:11434}
-      - LLM_API_KEY=${LLM_API_KEY}
+      - CODE_GRAPHER_CONFIG=/app/config/application.yml
     volumes:
       - code-grapher-data:/app/data
-      - ./application.yml:/app/config/application.yml:ro
+      - ./.claude/workspace/config-docker.yml:/app/config/application.yml:ro
     depends_on:
       qdrant:
         condition: service_healthy
@@ -42,7 +36,7 @@ services:
     environment:
       - QDRANT__SERVICE__GRPC_PORT=6334
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:6333/readiness"]
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/6333'"]
       interval: 10s
       timeout: 5s
       retries: 5

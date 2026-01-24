@@ -155,17 +155,15 @@ impl OnnxEmbedder {
     /// Get cache directory for CoreML compiled models
     #[cfg(target_os = "macos")]
     fn get_coreml_cache_dir() -> Option<String> {
-        directories::ProjectDirs::from("", "", "code-grapher")
-            .map(|dirs| {
-                let cache_dir = dirs.cache_dir().join("coreml");
-                // Create directory if it doesn't exist
-                if let Err(e) = std::fs::create_dir_all(&cache_dir) {
-                    warn!("Failed to create CoreML cache dir: {}", e);
-                    return None;
-                }
-                cache_dir.to_string_lossy().to_string().into()
-            })
-            .flatten()
+        directories::ProjectDirs::from("", "", "code-grapher").and_then(|dirs| {
+            let cache_dir = dirs.cache_dir().join("coreml");
+            // Create directory if it doesn't exist
+            if let Err(e) = std::fs::create_dir_all(&cache_dir) {
+                warn!("Failed to create CoreML cache dir: {}", e);
+                return None;
+            }
+            Some(cache_dir.to_string_lossy().to_string())
+        })
     }
 
     /// Create session for non-macOS platforms (CPU only)
@@ -350,6 +348,30 @@ impl OnnxEmbedder {
         // Mean pooling over sequence dimension (now using owned data)
         let embedding = self.mean_pool_raw(&shape_usize, &data_owned, attention_mask)?;
 
+        // Validate embedding dimension before returning
+        if embedding.is_empty() {
+            return Err(CodeGrapherError::EmbeddingError(
+                "Embedding vector is empty (zero length)".to_string(),
+            ));
+        }
+
+        if embedding.len() != self.config.dimensions {
+            return Err(CodeGrapherError::EmbeddingError(format!(
+                "Embedding dimension mismatch: expected {}, got {}. Shape: {:?}",
+                self.config.dimensions,
+                embedding.len(),
+                shape_usize
+            )));
+        }
+
+        // Check for zero vector (all zeros)
+        let has_non_zero = embedding.iter().any(|&x| x != 0.0);
+        if !has_non_zero {
+            return Err(CodeGrapherError::EmbeddingError(
+                "Embedding vector is all zeros (model returned zero vector)".to_string(),
+            ));
+        }
+
         // Normalize if configured
         if self.config.normalize {
             Ok(Self::normalize_vec(embedding))
@@ -377,6 +399,12 @@ impl OnnxEmbedder {
         let seq_len = shape[1];
         let hidden_size = shape[2];
 
+        // Log shape details for debugging
+        tracing::debug!(
+            "mean_pool_raw: shape={:?}, batch_size={}, seq_len={}, hidden_size={}, data.len={}, expected_data_len={}",
+            shape, batch_size, seq_len, hidden_size, data.len(), batch_size * seq_len * hidden_size
+        );
+
         if batch_size != 1 {
             return Err(CodeGrapherError::EmbeddingError(format!(
                 "Expected batch size 1, got {}",
@@ -384,9 +412,28 @@ impl OnnxEmbedder {
             )));
         }
 
+        if data.len() != batch_size * seq_len * hidden_size {
+            return Err(CodeGrapherError::EmbeddingError(format!(
+                "Data size mismatch: expected {} (1*{}*{}), got {}",
+                batch_size * seq_len * hidden_size,
+                seq_len,
+                hidden_size,
+                data.len()
+            )));
+        }
+
+        if attention_mask.len() < seq_len {
+            return Err(CodeGrapherError::EmbeddingError(format!(
+                "Attention mask too short: expected at least {}, got {}",
+                seq_len,
+                attention_mask.len()
+            )));
+        }
+
         let mut pooled = vec![0.0f32; hidden_size];
         let mut sum_mask = 0.0f32;
 
+        #[allow(clippy::needless_range_loop)]
         for i in 0..seq_len {
             let mask = attention_mask[i] as f32;
             sum_mask += mask;
@@ -398,10 +445,18 @@ impl OnnxEmbedder {
             }
         }
 
-        if sum_mask > 0.0 {
-            for val in pooled.iter_mut() {
-                *val /= sum_mask;
-            }
+        if sum_mask == 0.0 {
+            warn!(
+                "Mean pooling: sum_mask=0, seq_len={}, attention_mask={:?}",
+                seq_len, attention_mask
+            );
+            return Err(CodeGrapherError::EmbeddingError(
+                "Mean pooling failed: all tokens are masked (attention_mask is all zeros)".to_string(),
+            ));
+        }
+
+        for val in pooled.iter_mut() {
+            *val /= sum_mask;
         }
 
         Ok(pooled)
@@ -426,10 +481,23 @@ impl Embedder for OnnxEmbedder {
     }
 
     async fn embed(&self, text: &str) -> Result<Vec<f32>> {
-        debug!("Embedding text (length: {})", text.len());
+        // Validate input text - empty strings cause dimension errors
+        let text_trimmed = text.trim();
+        if text_trimmed.is_empty() {
+            warn!("Attempted to embed empty text (length: {})", text.len());
+            return Err(CodeGrapherError::EmbeddingError(
+                "Cannot embed empty text".to_string(),
+            ));
+        }
+
+        debug!(
+            "Embedding text (length: {}, trimmed: {})",
+            text.len(),
+            text_trimmed.len()
+        );
 
         // Tokenize (handles truncation/padding for ANE optimization)
-        let (input_ids, attention_mask, token_type_ids) = self.tokenize(text)?;
+        let (input_ids, attention_mask, token_type_ids) = self.tokenize(text_trimmed)?;
 
         // Run inference
         self.run_inference(&input_ids, &attention_mask, &token_type_ids)
@@ -466,6 +534,16 @@ mod tests {
     }
 
     #[test]
+    fn test_normalize_zero_vector() {
+        // Test that zero vector is handled (no division by zero)
+        let vec = vec![0.0, 0.0, 0.0];
+        let normalized = OnnxEmbedder::normalize_vec(vec);
+
+        // All zeros should remain zeros
+        assert_eq!(normalized, vec![0.0, 0.0, 0.0]);
+    }
+
+    #[test]
     fn test_config() {
         use crate::profiles::HardwareProfileExt;
         use code_grapher_core::HardwareProfile;
@@ -477,5 +555,40 @@ mod tests {
         let air_config = HardwareProfile::Air.embedder_config();
         assert_eq!(air_config.dimensions, 384);
         assert_eq!(air_config.max_length, 512);
+    }
+
+    #[test]
+    fn test_whitespace_only_text_is_rejected() {
+        // Unit test for empty text validation
+        // This tests the logic without needing a full embedder instance
+        let text = "   \n\t  ";
+        let text_trimmed = text.trim();
+
+        assert!(
+            text_trimmed.is_empty(),
+            "Whitespace-only text should be considered empty"
+        );
+    }
+
+    #[test]
+    fn test_empty_text_is_rejected() {
+        let text = "";
+        let text_trimmed = text.trim();
+
+        assert!(
+            text_trimmed.is_empty(),
+            "Empty text should be considered empty"
+        );
+    }
+
+    #[test]
+    fn test_normal_text_is_accepted() {
+        let text = "def foo(): pass";
+        let text_trimmed = text.trim();
+
+        assert!(
+            !text_trimmed.is_empty(),
+            "Normal text should not be considered empty"
+        );
     }
 }

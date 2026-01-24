@@ -34,6 +34,9 @@ fn create_test_result(name: &str, score: f32, source_code: &str) -> SearchResult
             file_hash: "abc123".to_string(),
             comments: None,
             chunks: Vec::new(),
+            branch_tag: code_grapher_core::BranchTag::default(),
+            commit_sha: None,
+            remote_url: None,
         },
         score,
     }
@@ -70,12 +73,15 @@ async fn test_cohere_api_format() {
         create_test_result("handle_request", 0.7, "def handle_request(): pass"),
     ];
 
-    let results = reranker.rerank("process HTTP request", candidates, 10).await.unwrap();
+    let results = reranker
+        .rerank("process HTTP request", candidates, 10)
+        .await
+        .unwrap();
 
     assert_eq!(results.len(), 3);
     // Should be sorted by relevance_score descending
     assert_eq!(results[0].node.name, "handle_request"); // index 2, score 0.95
-    assert_eq!(results[1].node.name, "process_data");   // index 0, score 0.85
+    assert_eq!(results[1].node.name, "process_data"); // index 0, score 0.85
     assert_eq!(results[2].node.name, "validate_input"); // index 1, score 0.45
 
     // Scores should be updated from reranker
@@ -96,13 +102,8 @@ async fn test_tei_array_format() {
         .mount(&mock_server)
         .await;
 
-    let reranker = HttpReranker::new(
-        format!("{}/rerank", mock_server.uri()),
-        None,
-        None,
-        30,
-    )
-    .unwrap();
+    let reranker =
+        HttpReranker::new(format!("{}/rerank", mock_server.uri()), None, None, 30).unwrap();
 
     let candidates = vec![
         create_test_result("func_a", 0.5, "code a"),
@@ -127,13 +128,8 @@ async fn test_simple_scores_array_format() {
         .mount(&mock_server)
         .await;
 
-    let reranker = HttpReranker::new(
-        format!("{}/rerank", mock_server.uri()),
-        None,
-        None,
-        30,
-    )
-    .unwrap();
+    let reranker =
+        HttpReranker::new(format!("{}/rerank", mock_server.uri()), None, None, 30).unwrap();
 
     let candidates = vec![
         create_test_result("low_score", 0.5, "code"),
@@ -145,9 +141,9 @@ async fn test_simple_scores_array_format() {
     let results = reranker.rerank("query", candidates, 4).await.unwrap();
 
     assert_eq!(results.len(), 4);
-    assert_eq!(results[0].node.name, "high_score");   // 0.9
-    assert_eq!(results[1].node.name, "mid_score");    // 0.5
-    assert_eq!(results[2].node.name, "low_score");    // 0.3
+    assert_eq!(results[0].node.name, "high_score"); // 0.9
+    assert_eq!(results[1].node.name, "mid_score"); // 0.5
+    assert_eq!(results[2].node.name, "low_score"); // 0.3
     assert_eq!(results[3].node.name, "lowest_score"); // 0.1
 }
 
@@ -169,13 +165,8 @@ async fn test_top_k_limiting() {
         .mount(&mock_server)
         .await;
 
-    let reranker = HttpReranker::new(
-        format!("{}/rerank", mock_server.uri()),
-        None,
-        None,
-        30,
-    )
-    .unwrap();
+    let reranker =
+        HttpReranker::new(format!("{}/rerank", mock_server.uri()), None, None, 30).unwrap();
 
     let candidates: Vec<_> = (0..5)
         .map(|i| create_test_result(&format!("func_{}", i), 0.5, "code"))
@@ -226,13 +217,8 @@ async fn test_api_error_handling() {
         .mount(&mock_server)
         .await;
 
-    let reranker = HttpReranker::new(
-        format!("{}/rerank", mock_server.uri()),
-        None,
-        None,
-        30,
-    )
-    .unwrap();
+    let reranker =
+        HttpReranker::new(format!("{}/rerank", mock_server.uri()), None, None, 30).unwrap();
 
     let candidates = vec![create_test_result("func", 0.5, "code")];
     let result = reranker.rerank("query", candidates, 10).await;
@@ -254,13 +240,8 @@ async fn test_unauthorized_error() {
         .mount(&mock_server)
         .await;
 
-    let reranker = HttpReranker::new(
-        format!("{}/rerank", mock_server.uri()),
-        None,
-        None,
-        30,
-    )
-    .unwrap();
+    let reranker =
+        HttpReranker::new(format!("{}/rerank", mock_server.uri()), None, None, 30).unwrap();
 
     let candidates = vec![create_test_result("func", 0.5, "code")];
     let result = reranker.rerank("query", candidates, 10).await;
@@ -271,13 +252,8 @@ async fn test_unauthorized_error() {
 #[tokio::test]
 async fn test_empty_candidates() {
     // Should return empty without making HTTP call
-    let reranker = HttpReranker::new(
-        "http://localhost:9999/rerank".to_string(),
-        None,
-        None,
-        30,
-    )
-    .unwrap();
+    let reranker =
+        HttpReranker::new("http://localhost:9999/rerank".to_string(), None, None, 30).unwrap();
 
     let results = reranker.rerank("query", vec![], 10).await.unwrap();
     assert!(results.is_empty());
@@ -293,13 +269,8 @@ async fn test_health_check_success() {
         .mount(&mock_server)
         .await;
 
-    let reranker = HttpReranker::new(
-        format!("{}/rerank", mock_server.uri()),
-        None,
-        None,
-        30,
-    )
-    .unwrap();
+    let reranker =
+        HttpReranker::new(format!("{}/rerank", mock_server.uri()), None, None, 30).unwrap();
 
     let healthy = reranker.health_check().await.unwrap();
     assert!(healthy);
@@ -315,13 +286,8 @@ async fn test_health_check_failure() {
         .mount(&mock_server)
         .await;
 
-    let reranker = HttpReranker::new(
-        format!("{}/rerank", mock_server.uri()),
-        None,
-        None,
-        30,
-    )
-    .unwrap();
+    let reranker =
+        HttpReranker::new(format!("{}/rerank", mock_server.uri()), None, None, 30).unwrap();
 
     let healthy = reranker.health_check().await.unwrap();
     assert!(!healthy);
@@ -342,26 +308,16 @@ async fn test_model_name_accessor() {
 
 #[tokio::test]
 async fn test_model_name_default() {
-    let reranker = HttpReranker::new(
-        "http://example.com/rerank".to_string(),
-        None,
-        None,
-        30,
-    )
-    .unwrap();
+    let reranker =
+        HttpReranker::new("http://example.com/rerank".to_string(), None, None, 30).unwrap();
 
     assert_eq!(reranker.model_name(), "http-reranker");
 }
 
 #[tokio::test]
 async fn test_is_loaded() {
-    let reranker = HttpReranker::new(
-        "http://example.com/rerank".to_string(),
-        None,
-        None,
-        30,
-    )
-    .unwrap();
+    let reranker =
+        HttpReranker::new("http://example.com/rerank".to_string(), None, None, 30).unwrap();
 
     // HTTP reranker is always "loaded"
     assert!(reranker.is_loaded());
@@ -380,13 +336,8 @@ async fn test_document_text_extraction() {
         .mount(&mock_server)
         .await;
 
-    let reranker = HttpReranker::new(
-        format!("{}/rerank", mock_server.uri()),
-        None,
-        None,
-        30,
-    )
-    .unwrap();
+    let reranker =
+        HttpReranker::new(format!("{}/rerank", mock_server.uri()), None, None, 30).unwrap();
 
     let candidates = vec![create_test_result(
         "my_function",
@@ -415,17 +366,12 @@ async fn test_rerank_updates_scores() {
         .mount(&mock_server)
         .await;
 
-    let reranker = HttpReranker::new(
-        format!("{}/rerank", mock_server.uri()),
-        None,
-        None,
-        30,
-    )
-    .unwrap();
+    let reranker =
+        HttpReranker::new(format!("{}/rerank", mock_server.uri()), None, None, 30).unwrap();
 
     let candidates = vec![
-        create_test_result("func_a", 0.1, "code"),  // Original score 0.1
-        create_test_result("func_b", 0.9, "code"),  // Original score 0.9
+        create_test_result("func_a", 0.1, "code"), // Original score 0.1
+        create_test_result("func_b", 0.9, "code"), // Original score 0.9
     ];
 
     let results = reranker.rerank("query", candidates, 10).await.unwrap();

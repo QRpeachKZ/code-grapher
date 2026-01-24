@@ -1,6 +1,6 @@
 use code_grapher_core::{
-    CodeGrapherError, DependencyInfo, Direction, Embedder, NodeKind, ProjectRegistry, Result,
-    UsageType,
+    BranchTag, CodeGrapherError, DependencyInfo, Direction, Embedder, NodeKind, ProjectRegistry,
+    Result, UsageType,
 };
 use code_grapher_retriever::{
     GraphEnhancedRetriever, HybridSearch, RerankDecision, RetrievalFeedback, SimplePipeline,
@@ -19,6 +19,7 @@ use crate::dead_code::DeadCodeDetector;
 use crate::integration_tools::IntegrationToolRegistry;
 use crate::project_manager::ProjectManager;
 use crate::protocol::{ToolDefinition, ToolResult};
+use crate::remote_tools::{is_remote_tool, RemoteToolRegistry};
 use crate::search_formatter::{auto_select_format, SearchFormatter, SearchParams};
 use crate::serialization;
 use crate::similarity::{SimilarityDetector, SimilarityThreshold};
@@ -32,6 +33,8 @@ pub struct ToolRegistry {
     project_manager: Arc<ProjectManager>,
     // Optional integration tools (for HTTP integration detection)
     integration_tools: Option<IntegrationToolRegistry>,
+    // Optional remote tools (for Git provider operations)
+    remote_tools: Option<RemoteToolRegistry>,
     // Tool metadata for filtering and discovery
     metadata_registry: ToolMetadataRegistry,
 }
@@ -43,11 +46,15 @@ impl ToolRegistry {
         project_manager: Arc<ProjectManager>,
         project_registry: Arc<RwLock<ProjectRegistry>>,
     ) -> Self {
+        // Try to create remote tools registry with default config
+        let remote_tools = RemoteToolRegistry::with_default_config().ok();
+
         Self {
             embedder,
             project_registry,
             project_manager,
             integration_tools: None,
+            remote_tools,
             metadata_registry: ToolMetadataRegistry::new(),
         }
     }
@@ -69,11 +76,15 @@ impl ToolRegistry {
         let integration_tools =
             IntegrationToolRegistry::from_data_dir(data_dir, Arc::clone(&project_registry)).await?;
 
+        // Try to create remote tools registry with default config
+        let remote_tools = RemoteToolRegistry::with_default_config().ok();
+
         Ok(Self {
             embedder,
             project_registry,
             project_manager,
             integration_tools: Some(integration_tools),
+            remote_tools,
             metadata_registry: ToolMetadataRegistry::new(),
         })
     }
@@ -85,11 +96,15 @@ impl ToolRegistry {
         project_registry: Arc<RwLock<ProjectRegistry>>,
         integration_tools: IntegrationToolRegistry,
     ) -> Self {
+        // Try to create remote tools registry with default config
+        let remote_tools = RemoteToolRegistry::with_default_config().ok();
+
         Self {
             embedder,
             project_registry,
             project_manager,
             integration_tools: Some(integration_tools),
+            remote_tools,
             metadata_registry: ToolMetadataRegistry::new(),
         }
     }
@@ -162,6 +177,11 @@ impl ToolRegistry {
         // Add integration tools if available
         if let Some(ref integration_tools) = self.integration_tools {
             tools.extend(integration_tools.list_tools());
+        }
+
+        // Add remote tools if available
+        if let Some(ref remote_tools) = self.remote_tools {
+            tools.extend(remote_tools.list_tools());
         }
 
         tools
@@ -347,6 +367,11 @@ Auto-reranking is disabled for:
                     "file_pattern": {
                         "type": "string",
                         "description": "Filter by file path (glob pattern, e.g., 'src/api/*.py')"
+                    },
+                    "branch": {
+                        "type": "string",
+                        "enum": ["main", "develop", "local"],
+                        "description": "Filter by branch tag. Default priority: main > develop > local"
                     }
                 },
                 "required": ["query"]
@@ -804,6 +829,13 @@ Example:
             }
         }
 
+        // Check if this is a remote tool
+        if let Some(ref remote_tools) = self.remote_tools {
+            if is_remote_tool(name) {
+                return remote_tools.execute_tool(name, params).await;
+            }
+        }
+
         match name {
             "list_tools" => self.execute_list_tools(params).await,
             "get_status" => self.get_status(params).await,
@@ -1054,6 +1086,10 @@ Example:
         let search_params = SearchParams::from_json(&params);
         let format_arg = params["format"].as_str().map(OutputFormat::from_str);
 
+        // Parse branch filter if provided
+        let branch_filter: Option<BranchTag> =
+            params["branch"].as_str().and_then(|s| s.parse().ok());
+
         if search_params.query.is_empty() {
             return Err(code_grapher_core::CodeGrapherError::McpError(
                 "Missing query parameter".to_string(),
@@ -1144,6 +1180,17 @@ Example:
             };
 
             (results, Some(feedback))
+        };
+
+        // Filter by branch tag if specified
+        let results = if let Some(tag) = branch_filter {
+            debug!("Filtering results by branch tag: {}", tag);
+            results
+                .into_iter()
+                .filter(|r| r.node.branch_tag == tag)
+                .collect()
+        } else {
+            results
         };
 
         // Format results with the formatter (handles filtering, budget, etc.)
@@ -1947,7 +1994,7 @@ Example:
                 if let Some(v) = &dep.version {
                     output.push_str(&format!(" (v{})", v));
                 }
-                output.push_str("\n");
+                output.push('\n');
 
                 output.push_str(&format!("  Imports: {}\n", dep.imports.join(", ")));
 
@@ -1962,7 +2009,7 @@ Example:
                 if let Some(cid) = &dep.context7_id {
                     output.push_str(&format!("  Context7 ID: {}\n", cid));
                 }
-                output.push_str("\n");
+                output.push('\n');
             }
         }
 

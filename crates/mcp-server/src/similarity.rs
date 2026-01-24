@@ -21,6 +21,7 @@ pub enum SimilarityThreshold {
 }
 
 impl SimilarityThreshold {
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Self {
         match s.to_lowercase().as_str() {
             "near_duplicate" | "nearduplicate" | "duplicate" | "exact" => Self::NearDuplicate,
@@ -178,6 +179,9 @@ impl<'a, V: VectorStore + ?Sized> SimilarityDetector<'a, V> {
                         file_hash: String::new(),
                         comments: None,
                         chunks: Vec::new(),
+                        branch_tag: code_grapher_core::BranchTag::default(),
+                        commit_sha: None,
+                        remote_url: None,
                     },
                     node_b: result.node,
                     similarity: result.score,

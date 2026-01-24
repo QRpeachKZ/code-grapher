@@ -738,6 +738,9 @@ impl Parser for PythonParser {
                             file_hash: file_hash.to_string(),
                             comments: None,
                             chunks,
+                            branch_tag: code_grapher_core::BranchTag::default(),
+                            commit_sha: None,
+                            remote_url: None,
                         });
 
                         // Enter class context
@@ -859,6 +862,9 @@ impl Parser for PythonParser {
                             file_hash: file_hash.to_string(),
                             comments: None,
                             chunks,
+                            branch_tag: code_grapher_core::BranchTag::default(),
+                            commit_sha: None,
+                            remote_url: None,
                         });
                     }
                 }
@@ -1223,27 +1229,48 @@ class Container:
         // Should NOT match as part of another identifier
         assert!(!PythonParser::uses_identifier("get_status", "status"));
         assert!(!PythonParser::uses_identifier("status_code", "status"));
-        assert!(!PythonParser::uses_identifier("get_pages_access_status", "status"));
-        assert!(!PythonParser::uses_identifier("user_status_handler", "status"));
+        assert!(!PythonParser::uses_identifier(
+            "get_pages_access_status",
+            "status"
+        ));
+        assert!(!PythonParser::uses_identifier(
+            "user_status_handler",
+            "status"
+        ));
     }
 
     #[test]
     fn test_uses_identifier_method_calls() {
         // Should match method receiver
-        assert!(PythonParser::uses_identifier("content_rep.get_pages_access_status()", "content_rep"));
+        assert!(PythonParser::uses_identifier(
+            "content_rep.get_pages_access_status()",
+            "content_rep"
+        ));
         // Method name after dot IS considered a valid identifier usage
         // This is correct because if you import a class with method X, using obj.X() does use that symbol
-        assert!(PythonParser::uses_identifier("content_rep.get_pages_access_status()", "get_pages_access_status"));
+        assert!(PythonParser::uses_identifier(
+            "content_rep.get_pages_access_status()",
+            "get_pages_access_status"
+        ));
         // Standalone call
-        assert!(PythonParser::uses_identifier("result = get_pages_access_status()", "get_pages_access_status"));
+        assert!(PythonParser::uses_identifier(
+            "result = get_pages_access_status()",
+            "get_pages_access_status"
+        ));
     }
 
     #[test]
     fn test_uses_identifier_common_names() {
         // Test common short names that could cause false positives
         assert!(PythonParser::uses_identifier("Response(data)", "Response"));
-        assert!(!PythonParser::uses_identifier("JSONResponse(data)", "Response"));
-        assert!(PythonParser::uses_identifier("from fastapi import Response", "Response"));
+        assert!(!PythonParser::uses_identifier(
+            "JSONResponse(data)",
+            "Response"
+        ));
+        assert!(PythonParser::uses_identifier(
+            "from fastapi import Response",
+            "Response"
+        ));
     }
 
     #[test]
@@ -1285,7 +1312,11 @@ async def get_user_access(user_name: str):
         let mut all_nodes = Vec::new();
         all_nodes.extend(parser.parse_file(&health_path, health_code).unwrap());
         all_nodes.extend(parser.parse_file(&content_path, content_code).unwrap());
-        all_nodes.extend(parser.parse_file(&user_access_path, user_access_code).unwrap());
+        all_nodes.extend(
+            parser
+                .parse_file(&user_access_path, user_access_code)
+                .unwrap(),
+        );
 
         let file_contents = vec![
             (health_path.clone(), health_code.to_string()),

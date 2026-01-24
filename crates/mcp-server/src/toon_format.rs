@@ -22,6 +22,7 @@ pub enum OutputFormat {
 impl OutputFormat {
     /// Parse an output format string (case-insensitive).
     #[must_use]
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Self {
         match s.to_lowercase().as_str() {
             "toon" | "compact" => Self::Toon,
@@ -88,6 +89,12 @@ pub enum ToonValue {
     Scalar(String),
     Object(ToonObject),
     Table(ToonTable),
+}
+
+impl Default for ToonObject {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ToonObject {

@@ -4,7 +4,7 @@ mod parser_factory;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use commands::{
-    BenchmarkCommand, IndexCommand, MigrateCommand, ProjectsCommand, QueryCommand,
+    BenchmarkCommand, IndexCommand, MigrateCommand, ProjectsCommand, QueryCommand, RemoteCommand,
     SemanticBenchmarkCommand, ServeCommand,
 };
 use tracing_subscriber::{fmt, EnvFilter};
@@ -41,6 +41,9 @@ enum Commands {
     /// Migrate data between vector database backends
     Migrate(MigrateCommand),
 
+    /// Manage remote repositories
+    Remote(RemoteCommand),
+
     /// Index and start server (convenience command)
     Start {
         /// Project path (default: current directory)
@@ -70,6 +73,7 @@ async fn main() -> Result<()> {
         }
         Commands::Index(ref cmd) => {
             // For index command, respect --debug flag
+            // Always use stderr to avoid interfering with MCP protocol when called from serve
             let default_level = if cmd.debug || cmd.verbose {
                 "debug"
             } else {
@@ -78,7 +82,11 @@ async fn main() -> Result<()> {
             let filter =
                 EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_level));
 
-            fmt().with_env_filter(filter).with_target(false).init();
+            fmt()
+                .with_env_filter(filter)
+                .with_target(false)
+                .with_writer(std::io::stderr)
+                .init();
         }
         _ => {
             // For other commands, use normal logging with colors
@@ -97,6 +105,7 @@ async fn main() -> Result<()> {
         Commands::Benchmark(cmd) => cmd.execute().await,
         Commands::SemanticBenchmark(cmd) => cmd.execute().await,
         Commands::Migrate(cmd) => cmd.execute().await,
+        Commands::Remote(cmd) => cmd.execute().await,
         Commands::Start { project } => {
             // First index (use bge-small for best CoreML performance on macOS)
             let index_cmd = IndexCommand {
