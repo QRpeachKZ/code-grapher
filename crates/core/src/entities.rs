@@ -193,6 +193,10 @@ pub struct CodeNode {
     /// Remote URL (if indexed from remote repository)
     #[serde(default)]
     pub remote_url: Option<String>,
+
+    /// GRACE module contract text (when supplied via MODULE_CONTRACT or knowledge-graph.xml)
+    #[serde(default)]
+    pub contract: Option<String>,
 }
 
 impl CodeNode {
@@ -203,6 +207,12 @@ impl CodeNode {
         // Add qualified_name only if non-empty
         if !self.qualified_name.trim().is_empty() {
             parts.push(self.qualified_name.clone());
+        }
+
+        if let Some(ref contract) = self.contract {
+            if !contract.trim().is_empty() {
+                parts.push(contract.clone());
+            }
         }
 
         if let Some(ref doc) = self.docstring {
@@ -1411,6 +1421,7 @@ mod tests {
             branch_tag: BranchTag::Local,
             commit_sha: None,
             remote_url: None,
+            contract: None,
         }
     }
 
@@ -1493,6 +1504,7 @@ mod tests {
             branch_tag: BranchTag::Local,
             commit_sha: None,
             remote_url: None,
+            contract: None,
         };
 
         let text = node.to_embedding_text();

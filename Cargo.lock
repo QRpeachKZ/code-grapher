@@ -1758,6 +1758,7 @@ dependencies = [
  "code-grapher-core",
  "code-grapher-embedder",
  "code-grapher-git-provider",
+ "code-grapher-parser",
  "code-grapher-retriever",
  "code-grapher-storage",
  "directories 5.0.1",
@@ -1773,6 +1774,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "walkdir",
 ]
 
 [[package]]
@@ -1785,15 +1787,18 @@ dependencies = [
  "ignore",
  "lazy_static",
  "pulldown-cmark",
+ "quick-xml 0.36.2",
  "regex",
  "serde",
  "serde_yaml",
  "sha2",
+ "tempfile",
  "thiserror 1.0.69",
  "tree-sitter",
  "tree-sitter-python",
  "tree-sitter-rust",
  "uuid",
+ "walkdir",
 ]
 
 [[package]]
@@ -6332,6 +6337,16 @@ dependencies = [
  "wasi",
  "web-sys",
  "winapi",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.36.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f7649a7b4df05aed9ea7ec6f628c67c9953a43869b8bc50929569b2999d443fe"
+dependencies = [
+ "memchr",
+ "serde",
 ]
 
 [[package]]

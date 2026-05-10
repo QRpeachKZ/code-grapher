@@ -1,9 +1,52 @@
 use async_trait::async_trait;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::chunking::CodeChunk;
 use crate::entities::*;
 use crate::error::Result;
+
+/// A symbol declared as exported from a module in a project-level manifest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeclaredSymbol {
+    pub name: String,
+    pub kind: String,
+}
+
+/// A module declared in a project-level manifest such as `docs/knowledge-graph.xml`.
+#[derive(Debug, Clone)]
+pub struct DeclaredModule {
+    pub qname: String,
+    pub path: PathBuf,
+    pub language: String,
+    pub exports: Vec<DeclaredSymbol>,
+    pub contract: Option<String>,
+}
+
+/// A dependency edge declared in a project-level manifest.
+#[derive(Debug, Clone)]
+pub struct DeclaredEdge {
+    pub from: String,
+    pub to: String,
+    pub kind: EdgeKind,
+}
+
+/// Project-level graph and contract data sourced from manifests outside the source tree.
+#[derive(Debug, Clone, Default)]
+pub struct ProjectGraph {
+    pub declared_modules: Vec<DeclaredModule>,
+    pub declared_edges: Vec<DeclaredEdge>,
+    pub contracts_by_file_path: HashMap<PathBuf, String>,
+}
+
+/// Source of project-level declared graph data (e.g. `docs/knowledge-graph.xml`).
+///
+/// Called once per index/verify run to load declarations that are not available
+/// at the per-file level. Implementations must be idempotent and side-effect free.
+pub trait ProjectGraphSource: Send + Sync {
+    /// Read the manifest at `project_root` and return the declared graph.
+    fn ingest(&self, project_root: &Path) -> Result<ProjectGraph>;
+}
 
 /// Parser trait for extracting code structure from source files
 pub trait Parser: Send + Sync {

@@ -107,6 +107,9 @@ pulldown-cmark = "0.13"
 serde_yaml = "0.9"
 ignore = "0.4"
 lazy_static = "1.5"
+
+# XML parsing (GRACE manifests)
+quick-xml = { version = "0.36", features = ["serde", "serialize"] }
 regex = "1.10"
 
 # Testing

@@ -182,6 +182,7 @@ impl<'a, V: VectorStore + ?Sized> SimilarityDetector<'a, V> {
                         branch_tag: code_grapher_core::BranchTag::default(),
                         commit_sha: None,
                         remote_url: None,
+                        contract: None,
                     },
                     node_b: result.node,
                     similarity: result.score,

@@ -172,6 +172,7 @@ impl ToolRegistry {
             self.get_dependencies_tool(),
             self.get_context7_card_tool(),
             self.find_dead_code_tool(),
+            self.verify_graph_consistency_tool(),
         ];
 
         // Add integration tools if available
@@ -814,6 +815,36 @@ Example:
         }
     }
 
+    fn verify_graph_consistency_tool(&self) -> ToolDefinition {
+        ToolDefinition {
+            name: "verify_graph_consistency".to_string(),
+            description: r#"Compare the GRACE-declared graph at docs/knowledge-graph.xml with the actual code structure and report drift.
+
+Returns a JSON `GraphDiff` containing:
+- missing_modules: declared modules with no matching source file
+- undeclared_modules: source files not declared in the manifest
+- renamed_modules: likely renames detected via filename similarity
+- missing_edges: declared imports not observed in the code
+- undeclared_edges: imports in the code not declared in the manifest
+- export_mismatches: per-module symbol drift (declared vs actually defined)
+
+Parameters:
+- project: optional absolute project path. Defaults to the currently loaded project.
+
+Errors when no `docs/knowledge-graph.xml` exists at the project root."#
+                .to_string(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "project": {
+                        "type": "string",
+                        "description": "Absolute project path (defaults to the currently loaded project)"
+                    }
+                }
+            }),
+        }
+    }
+
     pub async fn execute_tool(&self, name: &str, params: Value) -> Result<ToolResult> {
         // Check if this is an integration tool first
         if let Some(ref integration_tools) = self.integration_tools {
@@ -855,6 +886,7 @@ Example:
             "get_dependencies" => self.get_dependencies(params).await,
             "get_context7_card" => self.get_context7_card(params).await,
             "find_dead_code" => self.find_dead_code(params).await,
+            "verify_graph_consistency" => self.verify_graph_consistency(params).await,
             _ => Ok(ToolResult::error(format!("Unknown tool: {}", name))),
         }
     }
@@ -2147,6 +2179,135 @@ Example:
         }
 
         Ok(ToolResult::success(output))
+    }
+
+    async fn verify_graph_consistency(&self, params: Value) -> Result<ToolResult> {
+        use code_grapher_core::{
+            CodeEdge, CodeNode, NodeKind, Parser as ParserTrait, ProjectGraphSource,
+        };
+        use code_grapher_parser::grace::merge::{synthesize_file_module, wire_contains_edges};
+        use code_grapher_parser::grace::project::GraceProjectSource;
+        use code_grapher_parser::grace::verify::diff_graphs;
+        use code_grapher_parser::{GraceParser, PythonParser, RustParser};
+        use std::path::PathBuf;
+        use walkdir::WalkDir;
+
+        let project_root = if let Some(p) = params.get("project").and_then(|v| v.as_str()) {
+            PathBuf::from(p)
+        } else {
+            match self.require_project().await {
+                Ok(p) => p.info.root_path.clone(),
+                Err(tool_result) => return Ok(tool_result),
+            }
+        };
+
+        if !GraceProjectSource::is_present(&project_root) {
+            return Ok(ToolResult::error(format!(
+                "no GRACE configuration found at {}/docs/knowledge-graph.xml",
+                project_root.display()
+            )));
+        }
+
+        let project_graph = match GraceProjectSource::new().ingest(&project_root) {
+            Ok(g) => g,
+            Err(e) => {
+                return Ok(ToolResult::error(format!(
+                    "failed to read GRACE manifest: {}",
+                    e
+                )));
+            }
+        };
+
+        let grace = GraceParser::new(project_root.clone()).map_err(|e| {
+            code_grapher_core::CodeGrapherError::ParseError {
+                path: "GraceParser".into(),
+                reason: e.to_string(),
+            }
+        })?;
+
+        let mut all_nodes: Vec<CodeNode> = Vec::new();
+        let mut all_edges: Vec<CodeEdge> = Vec::new();
+        let mut file_contents: Vec<(PathBuf, String)> = Vec::new();
+        let mut files_by_ext: std::collections::HashMap<String, Vec<PathBuf>> =
+            std::collections::HashMap::new();
+
+        for entry in WalkDir::new(&project_root)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|e| {
+                e.file_name()
+                    .to_str()
+                    .map(|s| !s.starts_with('.'))
+                    .unwrap_or(true)
+            })
+        {
+            let entry = match entry {
+                Ok(e) => e,
+                Err(_) => continue,
+            };
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let path = entry.path().to_path_buf();
+            let ext = match path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_string())
+            {
+                Some(e) if matches!(e.as_str(), "py" | "rs") => e,
+                _ => continue,
+            };
+            let content = match std::fs::read_to_string(&path) {
+                Ok(c) => c,
+                Err(_) => continue,
+            };
+            let parser_box: Box<dyn ParserTrait> = match ext.as_str() {
+                "py" => match PythonParser::new() {
+                    Ok(p) => Box::new(p),
+                    Err(_) => continue,
+                },
+                "rs" => match RustParser::new() {
+                    Ok(p) => Box::new(p),
+                    Err(_) => continue,
+                },
+                _ => continue,
+            };
+            let mut nodes = parser_box.parse_file(&path, &content).unwrap_or_default();
+
+            let grace_nodes = grace.parse_file(&path, &content).unwrap_or_default();
+            let module = grace_nodes
+                .into_iter()
+                .find(|n| matches!(n.kind, NodeKind::Module))
+                .unwrap_or_else(|| synthesize_file_module(&project_root, &path, &content, None, &[]));
+            let edges = wire_contains_edges(module.id, &path, &nodes);
+            all_edges.extend(edges);
+            nodes.push(module);
+
+            files_by_ext.entry(ext.clone()).or_default().push(path.clone());
+            file_contents.push((path, content));
+            all_nodes.extend(nodes);
+        }
+
+        for ext in files_by_ext.keys() {
+            let parser_box: Box<dyn ParserTrait> = match ext.as_str() {
+                "py" => match PythonParser::new() {
+                    Ok(p) => Box::new(p),
+                    Err(_) => continue,
+                },
+                "rs" => match RustParser::new() {
+                    Ok(p) => Box::new(p),
+                    Err(_) => continue,
+                },
+                _ => continue,
+            };
+            if let Ok(edges) = parser_box.extract_edges(&all_nodes, &file_contents) {
+                all_edges.extend(edges);
+            }
+        }
+
+        let diff = diff_graphs(&project_root, &project_graph, &all_nodes, &all_edges);
+        let json = serde_json::to_string_pretty(&diff).unwrap_or_else(|_| "{}".to_string());
+        Ok(ToolResult::success(json))
     }
 }
 

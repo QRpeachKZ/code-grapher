@@ -37,6 +37,7 @@ fn create_test_result(name: &str, score: f32, source_code: &str) -> SearchResult
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         },
         score,
     }

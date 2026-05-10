@@ -40,3 +40,13 @@ chrono = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+
+# `test_qdrant.rs` requires the embedder crate which is not a direct dependency
+# of `code-grapher-storage`. Gate it behind a feature so `cargo test --workspace`
+# does not try to compile it; build it explicitly with `--features _examples`.
+[features]
+_examples = []
+
+[[example]]
+name = "test_qdrant"
+required-features = ["_examples"]

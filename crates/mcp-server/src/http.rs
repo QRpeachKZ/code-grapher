@@ -140,7 +140,7 @@ mod tests {
     #[tokio::test]
     async fn test_http_server_creation() {
         let registry = ProjectRegistry::new();
-        let registry_arc = Arc::new(std::sync::RwLock::new(registry));
+        let registry_arc = Arc::new(tokio::sync::RwLock::new(registry));
 
         // Create a mock embedder for testing
         // Note: This will fail without proper embedder setup,
@@ -154,13 +154,13 @@ mod tests {
         ));
 
         let server = HttpServer::new(tool_registry);
-        assert_eq!(server.tool_registry().clone().list_tools().len(), 23);
+        assert_eq!(server.tool_registry().clone().list_tools().len(), 24);
     }
 
     #[test]
     fn test_mcp_router_creation() {
         let registry = ProjectRegistry::new();
-        let registry_arc = Arc::new(std::sync::RwLock::new(registry));
+        let registry_arc = Arc::new(tokio::sync::RwLock::new(registry));
 
         // Similar to above, demonstrates structure
         let tool_registry = Arc::new(ToolRegistry::new(

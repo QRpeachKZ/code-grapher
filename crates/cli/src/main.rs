@@ -5,7 +5,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use commands::{
     BenchmarkCommand, IndexCommand, MigrateCommand, ProjectsCommand, QueryCommand, RemoteCommand,
-    SemanticBenchmarkCommand, ServeCommand,
+    SemanticBenchmarkCommand, ServeCommand, VerifyCommand,
 };
 use tracing_subscriber::{fmt, EnvFilter};
 
@@ -43,6 +43,9 @@ enum Commands {
 
     /// Manage remote repositories
     Remote(RemoteCommand),
+
+    /// Verify the GRACE-declared graph against actual code structure
+    Verify(VerifyCommand),
 
     /// Index and start server (convenience command)
     Start {
@@ -106,6 +109,7 @@ async fn main() -> Result<()> {
         Commands::SemanticBenchmark(cmd) => cmd.execute().await,
         Commands::Migrate(cmd) => cmd.execute().await,
         Commands::Remote(cmd) => cmd.execute().await,
+        Commands::Verify(cmd) => cmd.execute().await,
         Commands::Start { project } => {
             // First index (use bge-small for best CoreML performance on macOS)
             let index_cmd = IndexCommand {

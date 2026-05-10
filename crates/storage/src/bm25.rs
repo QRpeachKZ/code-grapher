@@ -353,6 +353,7 @@ impl TextStore for TantivyTextStore {
                             branch_tag: code_grapher_core::BranchTag::default(),
                             commit_sha: None,
                             remote_url: None,
+                            contract: None,
                         };
 
                         results.push(SearchResult { node, score });
@@ -456,6 +457,7 @@ mod tests {
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         }
     }
 

@@ -6,6 +6,7 @@ pub mod query;
 pub mod remote;
 pub mod semantic_benchmark;
 pub mod serve;
+pub mod verify;
 
 pub use benchmark::BenchmarkCommand;
 pub use index::IndexCommand;
@@ -15,3 +16,4 @@ pub use query::QueryCommand;
 pub use remote::RemoteCommand;
 pub use semantic_benchmark::SemanticBenchmarkCommand;
 pub use serve::ServeCommand;
+pub use verify::VerifyCommand;

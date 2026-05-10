@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<knowledge-graph version="1">
+  <module qname="grace_sample.api.users" path="src/grace_sample/api/users.py" language="python">
+    <contract><![CDATA[Provides REST endpoints for user CRUD.
+Depends on `grace_sample.models` for the User type.
+Must not import from internal helpers outside the api package.]]></contract>
+    <exports>
+      <symbol name="get_user" kind="function"/>
+      <symbol name="create_user" kind="function"/>
+    </exports>
+    <imports>
+      <module ref="grace_sample.models"/>
+    </imports>
+  </module>
+
+  <module qname="grace_sample.models" path="src/grace_sample/models.py" language="python">
+    <contract>Pydantic models. No I/O. No imports outside stdlib + pydantic.</contract>
+    <exports>
+      <symbol name="User" kind="class"/>
+    </exports>
+  </module>
+
+  <module qname="src::engine" path="src/engine/lib.rs" language="rust">
+    <contract>Pure scoring engine. No allocations beyond Vec growth.</contract>
+    <exports>
+      <symbol name="score" kind="function"/>
+    </exports>
+    <imports/>
+  </module>
+</knowledge-graph>
