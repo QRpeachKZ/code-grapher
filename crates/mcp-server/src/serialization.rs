@@ -65,7 +65,7 @@ mod tests {
         let code = "fn main() { println!(\"Hello\"); }";
         let tokens = estimate_tokens(code);
         assert!(
-            tokens >= 8 && tokens <= 15,
+            (8..=15).contains(&tokens),
             "Code tokens: {}, expected 8-15",
             tokens
         );
@@ -80,7 +80,7 @@ mod tests {
         "#;
         let tokens = estimate_tokens(long_code);
         assert!(
-            tokens >= 30 && tokens <= 80,
+            (30..=80).contains(&tokens),
             "Long code tokens: {}, expected 30-80",
             tokens
         );

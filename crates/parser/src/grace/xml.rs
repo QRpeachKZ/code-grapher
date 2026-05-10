@@ -200,7 +200,9 @@ mod tests {
 
     #[test]
     fn no_modules_is_an_error() {
-        assert!(parse_knowledge_graph(r#"<knowledge-graph version="1"></knowledge-graph>"#).is_err());
+        assert!(
+            parse_knowledge_graph(r#"<knowledge-graph version="1"></knowledge-graph>"#).is_err()
+        );
     }
 
     #[test]

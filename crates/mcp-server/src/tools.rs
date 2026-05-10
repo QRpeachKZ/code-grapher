@@ -2278,12 +2278,17 @@ Errors when no `docs/knowledge-graph.xml` exists at the project root."#
             let module = grace_nodes
                 .into_iter()
                 .find(|n| matches!(n.kind, NodeKind::Module))
-                .unwrap_or_else(|| synthesize_file_module(&project_root, &path, &content, None, &[]));
+                .unwrap_or_else(|| {
+                    synthesize_file_module(&project_root, &path, &content, None, &[])
+                });
             let edges = wire_contains_edges(module.id, &path, &nodes);
             all_edges.extend(edges);
             nodes.push(module);
 
-            files_by_ext.entry(ext.clone()).or_default().push(path.clone());
+            files_by_ext
+                .entry(ext.clone())
+                .or_default()
+                .push(path.clone());
             file_contents.push((path, content));
             all_nodes.extend(nodes);
         }

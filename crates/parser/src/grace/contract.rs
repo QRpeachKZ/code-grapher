@@ -63,7 +63,10 @@ fn collect_comments(root: tree_sitter::Node<'_>, source: &str) -> Vec<Comment> {
     let mut cursor = root.walk();
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
-        if node.kind() == "comment" || node.kind() == "line_comment" || node.kind() == "block_comment" {
+        if node.kind() == "comment"
+            || node.kind() == "line_comment"
+            || node.kind() == "block_comment"
+        {
             if let Ok(text) = node.utf8_text(source.as_bytes()) {
                 out.push(Comment {
                     text: text.to_string(),
@@ -102,7 +105,8 @@ mod tests {
 
     fn parse_python(source: &str) -> Tree {
         let mut p = tree_sitter::Parser::new();
-        p.set_language(&tree_sitter_python::LANGUAGE.into()).unwrap();
+        p.set_language(&tree_sitter_python::LANGUAGE.into())
+            .unwrap();
         p.parse(source, None).unwrap()
     }
 

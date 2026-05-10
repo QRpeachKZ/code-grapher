@@ -595,7 +595,7 @@ mod tests {
 
         let tokens = SearchFormatter::estimate_tokens(&minimal);
         assert!(
-            tokens >= 30 && tokens <= 80,
+            (30..=80).contains(&tokens),
             "Minimal tokens: {}, expected 30-80",
             tokens
         );
@@ -609,7 +609,7 @@ mod tests {
 
         let tokens = SearchFormatter::estimate_tokens(&summary);
         assert!(
-            tokens >= 80 && tokens <= 200,
+            (80..=200).contains(&tokens),
             "Summary tokens: {}, expected 80-200",
             tokens
         );

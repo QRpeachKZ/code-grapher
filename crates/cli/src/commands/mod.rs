@@ -1,4 +1,5 @@
 pub mod benchmark;
+pub mod daemon;
 pub mod index;
 pub mod migrate;
 pub mod projects;
@@ -9,6 +10,7 @@ pub mod serve;
 pub mod verify;
 
 pub use benchmark::BenchmarkCommand;
+pub use daemon::DaemonCommand;
 pub use index::IndexCommand;
 pub use migrate::MigrateCommand;
 pub use projects::ProjectsCommand;

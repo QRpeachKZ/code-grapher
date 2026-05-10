@@ -1749,6 +1749,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "code-grapher-mcp-proxy"
+version = "0.1.5"
+dependencies = [
+ "anyhow",
+ "axum 0.8.7",
+ "clap",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "wiremock",
+]
+
+[[package]]
 name = "code-grapher-mcp-server"
 version = "0.1.5"
 dependencies = [

@@ -91,7 +91,10 @@ fn collect_comment_markers(root: tree_sitter::Node<'_>, source: &str) -> Vec<Mar
     let mut cursor = root.walk();
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
-        if node.kind() == "comment" || node.kind() == "line_comment" || node.kind() == "block_comment" {
+        if node.kind() == "comment"
+            || node.kind() == "line_comment"
+            || node.kind() == "block_comment"
+        {
             if let Ok(text) = node.utf8_text(source.as_bytes()) {
                 if let Some(kind) = parse_marker(text) {
                     out.push(Marker {
@@ -149,7 +152,8 @@ mod tests {
 
     fn parse_python(source: &str) -> Tree {
         let mut p = tree_sitter::Parser::new();
-        p.set_language(&tree_sitter_python::LANGUAGE.into()).unwrap();
+        p.set_language(&tree_sitter_python::LANGUAGE.into())
+            .unwrap();
         p.parse(source, None).unwrap()
     }
 
@@ -201,7 +205,8 @@ mod tests {
 
     #[test]
     fn handles_consecutive_blocks() {
-        let src = "# START_BLOCK name=a\nx = 1\n# END_BLOCK\n# START_BLOCK name=b\ny = 2\n# END_BLOCK\n";
+        let src =
+            "# START_BLOCK name=a\nx = 1\n# END_BLOCK\n# START_BLOCK name=b\ny = 2\n# END_BLOCK\n";
         let tree = parse_python(src);
         let blocks = extract_named_blocks(src, &tree);
         assert_eq!(blocks.len(), 2);

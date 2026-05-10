@@ -198,12 +198,9 @@ fn compare_exports(
         let declared_names: HashSet<String> =
             module.exports.iter().map(|s| s.name.clone()).collect();
 
-        let mut missing: Vec<String> =
-            declared_names.difference(&actual_names).cloned().collect();
-        let mut undeclared: Vec<String> = actual_names
-            .difference(&declared_names)
-            .cloned()
-            .collect();
+        let mut missing: Vec<String> = declared_names.difference(&actual_names).cloned().collect();
+        let mut undeclared: Vec<String> =
+            actual_names.difference(&declared_names).cloned().collect();
 
         if missing.is_empty() && undeclared.is_empty() {
             continue;
@@ -259,10 +256,8 @@ fn detect_renames(
                 .and_then(|s| s.to_str())
                 .unwrap_or("");
             let score = name_similarity(declared_stem, actual_stem);
-            if score >= 0.7 {
-                if best.map(|(_, s)| score > s).unwrap_or(true) {
-                    best = Some((ai, score));
-                }
+            if score >= 0.7 && best.map(|(_, s)| score > s).unwrap_or(true) {
+                best = Some((ai, score));
             }
         }
 
@@ -321,9 +316,7 @@ fn levenshtein(a: &str, b: &str) -> usize {
         curr[0] = i + 1;
         for (j, &cb) in b_chars.iter().enumerate() {
             let cost = if ca == cb { 0 } else { 1 };
-            curr[j + 1] = (curr[j] + 1)
-                .min(prev[j + 1] + 1)
-                .min(prev[j] + cost);
+            curr[j + 1] = (curr[j] + 1).min(prev[j + 1] + 1).min(prev[j] + cost);
         }
         std::mem::swap(&mut prev, &mut curr);
     }

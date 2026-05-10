@@ -1,0 +1,12 @@
+{
+  "_comment": "Example Claude Desktop config that uses the lightweight stdio proxy. Drop the contents of mcpServers into ~/Library/Application Support/Claude/claude_desktop_config.json. Make sure `code-grapher daemon` (or the launchd agent in examples/com.code-grapher.daemon.plist) is running before launching Claude Desktop.",
+  "mcpServers": {
+    "code-grapher": {
+      "command": "code-grapher-mcp-proxy",
+      "args": [],
+      "env": {
+        "CODE_GRAPHER_URL": "http://127.0.0.1:3000"
+      }
+    }
+  }
+}

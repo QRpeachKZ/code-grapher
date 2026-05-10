@@ -31,11 +31,9 @@ impl GraceParser {
         let mut python = TSParser::new();
         python
             .set_language(&tree_sitter_python::LANGUAGE.into())
-            .map_err(|e| {
-                CodeGrapherError::ParseError {
-                    path: "tree-sitter-python".into(),
-                    reason: e.to_string(),
-                }
+            .map_err(|e| CodeGrapherError::ParseError {
+                path: "tree-sitter-python".into(),
+                reason: e.to_string(),
             })?;
 
         let mut rust = TSParser::new();

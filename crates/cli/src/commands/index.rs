@@ -5,11 +5,11 @@ use code_grapher_core::{
     CodeGrapherError, CodeNode, GraphStore, IntegrationLink, IntegrationRole, ProjectInfo,
     ProjectRegistry, TextStore, VectorBackend, VectorStore,
 };
+use code_grapher_core::{NodeKind, Parser as ParserTrait};
 #[cfg(feature = "local")]
 use code_grapher_embedder::create_embedder;
 use code_grapher_embedder::EmbeddingModel;
 use code_grapher_llm::create_generator;
-use code_grapher_core::{NodeKind, Parser as ParserTrait};
 use code_grapher_parser::{
     grace::merge::{synthesize_file_module, wire_contains_edges},
     FastApiDetector, HttpxDetector, IntegrationMatcher, PydanticExtractor,
@@ -342,9 +342,9 @@ impl IndexCommand {
                                 if let Some(ref grace) = project_ctx.grace {
                                     let grace_nodes =
                                         grace.parse_file(file_path, &content).unwrap_or_default();
-                                    let mut module_node = grace_nodes.into_iter().find(|n| {
-                                        matches!(n.kind, NodeKind::Module)
-                                    });
+                                    let mut module_node = grace_nodes
+                                        .into_iter()
+                                        .find(|n| matches!(n.kind, NodeKind::Module));
 
                                     // Fallback: declared XML contract for files
                                     // without an in-source MODULE_CONTRACT.
@@ -362,7 +362,11 @@ impl IndexCommand {
                                                 ));
                                             }
                                         }
-                                    } else if module_node.as_ref().and_then(|m| m.contract.as_ref()).is_none() {
+                                    } else if module_node
+                                        .as_ref()
+                                        .and_then(|m| m.contract.as_ref())
+                                        .is_none()
+                                    {
                                         // In-source blocks but no MODULE_CONTRACT: try
                                         // declared XML contract before falling back.
                                         if let Some(ref pg) = project_ctx.project_graph {

@@ -1,4 +1,3 @@
-use code_grapher_core::Embedder;
 use code_grapher_embedder::EmbeddingModel;
 
 #[tokio::main]
@@ -7,7 +6,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let text = "fn test() { println!(\"hello\"); }";
     let embedding = embedder.embed(text).await?;
     println!("Embedding length: {}", embedding.len());
-    if embedding.len() > 0 {
+    if !embedding.is_empty() {
         println!("First 5 values: {:?}", &embedding[..5]);
     }
     Ok(())

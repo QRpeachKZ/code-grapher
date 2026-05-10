@@ -8,6 +8,7 @@ use tracing::info;
 ///
 /// This trait allows reusing the same request handling logic for both
 /// stdio and HTTP transports.
+#[allow(async_fn_in_trait)]
 pub trait McpRequestHandler: Send + Sync {
     /// Handle an incoming JSON-RPC request.
     async fn handle_request(&self, request: JsonRpcRequest) -> JsonRpcResponse;
@@ -19,11 +20,7 @@ pub trait McpRequestHandler: Send + Sync {
     fn handle_list_tools(&self, id: Option<Value>) -> JsonRpcResponse;
 
     /// Handle the tools/call request.
-    async fn handle_call_tool(
-        &self,
-        id: Option<Value>,
-        params: Option<Value>,
-    ) -> JsonRpcResponse;
+    async fn handle_call_tool(&self, id: Option<Value>, params: Option<Value>) -> JsonRpcResponse;
 }
 
 /// Utility function to route requests to the appropriate handler.

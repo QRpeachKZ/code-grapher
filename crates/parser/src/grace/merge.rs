@@ -28,14 +28,9 @@ pub fn file_hash(content: &str) -> String {
 ///   files use their stem; ancestors joined with `::`.
 /// - Other:  the file stem (best-effort).
 pub fn canonical_qname(project_root: &Path, file_path: &Path) -> String {
-    let rel = file_path
-        .strip_prefix(project_root)
-        .unwrap_or(file_path);
+    let rel = file_path.strip_prefix(project_root).unwrap_or(file_path);
 
-    let ext = file_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
+    let ext = file_path.extension().and_then(|e| e.to_str()).unwrap_or("");
 
     match ext {
         "py" => python_qname(project_root, rel),
@@ -49,10 +44,7 @@ pub fn canonical_qname(project_root: &Path, file_path: &Path) -> String {
 }
 
 fn python_qname(project_root: &Path, rel: &Path) -> String {
-    let stem = rel
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("");
+    let stem = rel.file_stem().and_then(|s| s.to_str()).unwrap_or("");
 
     let mut parts: Vec<String> = Vec::new();
     if let Some(parent) = rel.parent() {
@@ -80,10 +72,7 @@ fn python_qname(project_root: &Path, rel: &Path) -> String {
 }
 
 fn rust_qname(rel: &Path) -> String {
-    let stem = rel
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("");
+    let stem = rel.file_stem().and_then(|s| s.to_str()).unwrap_or("");
 
     let mut parts: Vec<String> = Vec::new();
     if let Some(parent) = rel.parent() {

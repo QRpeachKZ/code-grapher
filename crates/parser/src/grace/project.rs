@@ -46,8 +46,7 @@ impl ProjectGraphSource for GraceProjectSource {
         for module in &graph.declared_modules {
             if let Some(ref c) = module.contract {
                 if !c.is_empty() {
-                    absolute_contracts
-                        .insert(project_root.join(&module.path), c.clone());
+                    absolute_contracts.insert(project_root.join(&module.path), c.clone());
                 }
             }
         }
@@ -97,6 +96,9 @@ mod tests {
 
         let g = GraceProjectSource::new().ingest(dir.path()).unwrap();
         let key = dir.path().join("src/a.py");
-        assert_eq!(g.contracts_by_file_path.get(&key).map(|s| s.as_str()), Some("declared"));
+        assert_eq!(
+            g.contracts_by_file_path.get(&key).map(|s| s.as_str()),
+            Some("declared")
+        );
     }
 }

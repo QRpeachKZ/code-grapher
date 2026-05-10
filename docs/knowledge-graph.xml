@@ -1,0 +1,136 @@
+<KnowledgeGraph>
+  <Project NAME="code-grapher" VERSION="0.2.0">
+    <keywords>graph rag, code indexing, tree-sitter, mcp, semantic search, embeddings, knowledge graph, dependency analysis, drift detection, hybrid retrieval, rust workspace</keywords>
+    <annotation>Local Graph RAG for semantic code indexing with MCP integration. Parses Python and Rust sources via tree-sitter, embeds nodes with ONNX (BGE / Nomic), persists a hybrid graph + dense + sparse representation, and exposes navigation, search, and drift-detection tools to LLM clients through the Model Context Protocol. Auto-detects GRACE manifests at docs/knowledge-graph.xml of analyzed projects to enable contract-aware indexing and verify drift detection.</annotation>
+
+    <M-CORE NAME="Core" TYPE="UTILITY" STATUS="implemented">
+      <purpose>Shared traits, entity types, and error definitions that every other crate depends on.</purpose>
+      <path>crates/core/src/lib.rs</path>
+      <depends>none</depends>
+      <verification-ref>V-M-CORE</verification-ref>
+      <annotations>
+        <type-CodeNode PURPOSE="Structural node emitted by parsers (Module, Class, Function, Method, CodeChunk)" />
+        <type-CodeEdge PURPOSE="Typed edge between code nodes (Contains, Imports, Calls, Inherits, ...)" />
+        <type-NodeKind PURPOSE="Enum of supported node kinds" />
+        <type-EdgeKind PURPOSE="Enum of supported edge kinds" />
+        <type-ProjectGraph PURPOSE="Aggregated nodes + edges + contracts at project scope" />
+        <trait-Parser PURPOSE="Per-file synchronous parser interface" />
+        <trait-ProjectGraphSource PURPOSE="Project-scope ingestion surface for non-source manifests" />
+        <trait-Embedder PURPOSE="Async embedding interface returning fixed-dimension vectors" />
+        <trait-VectorStore PURPOSE="Persistent dense vector store" />
+        <trait-TextStore PURPOSE="Sparse / lexical text index" />
+        <trait-GraphStore PURPOSE="Persistent graph storage" />
+      </annotations>
+    </M-CORE>
+
+    <M-PARSER NAME="Parser" TYPE="CORE_LOGIC" STATUS="implemented">
+      <purpose>Tree-sitter based parsers for Python and Rust, a markdown parser, and the GRACE backend that ingests docs/knowledge-graph.xml manifests and synthesizes Module nodes with contracts and START_BLOCK chunks.</purpose>
+      <path>crates/parser/src/lib.rs</path>
+      <depends>M-CORE</depends>
+      <verification-ref>V-M-PARSER</verification-ref>
+      <annotations>
+        <class-PythonParser PURPOSE="Tree-sitter Python parser (functions, classes, methods, imports, calls)" />
+        <class-RustParser PURPOSE="Tree-sitter Rust parser (functions, impls, mod, use, calls)" />
+        <class-GraceParser PURPOSE="Per-file GRACE parser: extracts MODULE_CONTRACT comments and START_BLOCK ranges" />
+        <class-GraceProjectSource PURPOSE="Project-level GRACE source: parses docs/knowledge-graph.xml once via quick-xml" />
+      </annotations>
+    </M-PARSER>
+
+    <M-EMBEDDER NAME="Embedder" TYPE="INTEGRATION" STATUS="implemented">
+      <purpose>ONNX-based embedding pipeline for BGE family and Nomic models. Produces dense vectors for CodeNode embedding text.</purpose>
+      <path>crates/embedder/src/lib.rs</path>
+      <depends>M-CORE</depends>
+      <verification-ref>V-M-EMBEDDER</verification-ref>
+      <annotations>
+        <class-OnnxEmbedder PURPOSE="Local ONNX runtime embedder (ort 2.0)" />
+        <class-HttpEmbedder PURPOSE="Remote HTTP embedding client" />
+      </annotations>
+    </M-EMBEDDER>
+
+    <M-STORAGE NAME="Storage" TYPE="DATA_LAYER" STATUS="implemented">
+      <purpose>Persistent stores: graph via PetGraph, dense vectors via Lance and Qdrant, sparse text via Tantivy.</purpose>
+      <path>crates/storage/src/lib.rs</path>
+      <depends>M-CORE</depends>
+      <verification-ref>V-M-STORAGE</verification-ref>
+      <annotations>
+        <class-PetGraphStore PURPOSE="In-memory + on-disk graph store backed by petgraph + bincode" />
+        <class-LanceVectorStore PURPOSE="Lance dense vector store" />
+        <class-QdrantVectorStore PURPOSE="Qdrant dense vector store" />
+        <class-TantivyTextStore PURPOSE="Tantivy sparse text index with BM25 scoring" />
+      </annotations>
+    </M-STORAGE>
+
+    <M-RETRIEVER NAME="Retriever" TYPE="CORE_LOGIC" STATUS="implemented">
+      <purpose>Hybrid search composing dense, sparse, and graph signals; reranking via Candle local model or HTTP service.</purpose>
+      <path>crates/retriever/src/lib.rs</path>
+      <depends>M-CORE, M-STORAGE, M-EMBEDDER</depends>
+      <verification-ref>V-M-RETRIEVER</verification-ref>
+      <annotations>
+        <class-HybridRetriever PURPOSE="Score fusion across dense, sparse, and graph hits" />
+        <class-CandleReranker PURPOSE="Local cross-encoder reranker (candle-transformers)" />
+        <class-HttpReranker PURPOSE="Remote reranker HTTP client" />
+      </annotations>
+    </M-RETRIEVER>
+
+    <M-LLM NAME="Llm" TYPE="INTEGRATION" STATUS="implemented">
+      <purpose>LLM-backed natural language description generator for nodes that lack docstrings or contracts.</purpose>
+      <path>crates/llm/src/lib.rs</path>
+      <depends>M-CORE</depends>
+      <verification-ref>V-M-LLM</verification-ref>
+      <annotations>
+        <class-LlmDescriber PURPOSE="Generates summaries for code nodes via remote LLM API" />
+      </annotations>
+    </M-LLM>
+
+    <M-GIT-PROVIDER NAME="GitProvider" TYPE="INTEGRATION" STATUS="implemented">
+      <purpose>Remote-repository git operations: shallow clone, ref resolution, file fetch — used by the remote_index MCP tool.</purpose>
+      <path>crates/git-provider/src/lib.rs</path>
+      <depends>M-CORE</depends>
+      <verification-ref>V-M-GIT-PROVIDER</verification-ref>
+      <annotations>
+        <class-GitProvider PURPOSE="Async git surface over libgit2 / git CLI" />
+      </annotations>
+    </M-GIT-PROVIDER>
+
+    <M-MCP-SERVER NAME="McpServer" TYPE="ENTRY_POINT" STATUS="implemented">
+      <purpose>Model Context Protocol server. Exposes graph traversal, semantic search, dead-code detection, type analysis, and verify_graph_consistency drift detection.</purpose>
+      <path>crates/mcp-server/src/lib.rs</path>
+      <depends>M-CORE, M-PARSER, M-STORAGE, M-RETRIEVER, M-EMBEDDER, M-LLM</depends>
+      <verification-ref>V-M-MCP-SERVER</verification-ref>
+      <annotations>
+        <fn-search_code PURPOSE="Hybrid semantic search over the indexed project" />
+        <fn-get_call_graph PURPOSE="Forward and reverse call graph traversal" />
+        <fn-find_similar_code PURPOSE="Embedding-based similarity lookup" />
+        <fn-analyze_impact PURPOSE="Transitive blast-radius analysis" />
+        <fn-find_dead_code PURPOSE="Unreachable-code detection" />
+        <fn-verify_graph_consistency PURPOSE="GRACE drift detection: GraphDiff against docs/knowledge-graph.xml" />
+        <fn-remote_index PURPOSE="Index a remote git repository on demand" />
+      </annotations>
+    </M-MCP-SERVER>
+
+    <M-CLI NAME="Cli" TYPE="ENTRY_POINT" STATUS="implemented">
+      <purpose>code-grapher binary. Subcommands: index, serve, query, verify, list-projects.</purpose>
+      <path>crates/cli/src/main.rs</path>
+      <depends>M-CORE, M-PARSER, M-STORAGE, M-RETRIEVER, M-EMBEDDER, M-MCP-SERVER, M-LLM, M-GIT-PROVIDER</depends>
+      <verification-ref>V-M-CLI</verification-ref>
+      <annotations>
+        <fn-index PURPOSE="Walk a project, parse, embed, persist hybrid stores" />
+        <fn-serve PURPOSE="Start the MCP server (stdio or HTTP transport)" />
+        <fn-query PURPOSE="One-shot CLI search against an indexed project" />
+        <fn-verify PURPOSE="Run GRACE drift detection and emit a GraphDiff (human or JSON)" />
+        <class-ParserFactory PURPOSE="Selects per-file parser by extension; wires GraceProjectSource when manifest is present" />
+      </annotations>
+    </M-CLI>
+
+    <CrossLink from="M-PARSER" to="M-CORE" relation="emits CodeNode and CodeEdge defined in core" />
+    <CrossLink from="M-EMBEDDER" to="M-CORE" relation="implements core::Embedder trait" />
+    <CrossLink from="M-STORAGE" to="M-CORE" relation="implements core::GraphStore, VectorStore, TextStore" />
+    <CrossLink from="M-RETRIEVER" to="M-STORAGE" relation="reads dense, sparse, and graph stores during fusion" />
+    <CrossLink from="M-RETRIEVER" to="M-EMBEDDER" relation="embeds the query before dense lookup" />
+    <CrossLink from="M-MCP-SERVER" to="M-RETRIEVER" relation="dispatches search and similarity tools" />
+    <CrossLink from="M-MCP-SERVER" to="M-PARSER" relation="re-parses fresh during verify_graph_consistency" />
+    <CrossLink from="M-CLI" to="M-MCP-SERVER" relation="hosts the MCP server in `serve`" />
+    <CrossLink from="M-CLI" to="M-PARSER" relation="drives parsing during `index` and `verify`" />
+    <CrossLink from="M-CLI" to="M-GIT-PROVIDER" relation="clones remote repositories during `remote_index`" />
+  </Project>
+</KnowledgeGraph>

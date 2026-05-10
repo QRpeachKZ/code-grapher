@@ -151,7 +151,10 @@ impl ServeCommand {
             project_registry_arc,
         ));
 
-        eprintln!("Tool registry initialized with {} tools", tool_registry.list_tools().len());
+        eprintln!(
+            "Tool registry initialized with {} tools",
+            tool_registry.list_tools().len()
+        );
 
         // Create health checker
         let health_checker = Arc::new(HealthChecker::new(app_config.clone()));
@@ -179,7 +182,10 @@ impl ServeCommand {
         eprintln!("Endpoints:");
         eprintln!("  GET  http://{}:{}/health - Liveness probe", host, port);
         eprintln!("  GET  http://{}:{}/ready  - Readiness probe", host, port);
-        eprintln!("  POST http://{}:{}/mcp    - MCP JSON-RPC endpoint", host, port);
+        eprintln!(
+            "  POST http://{}:{}/mcp    - MCP JSON-RPC endpoint",
+            host, port
+        );
 
         axum::serve(listener, app).await?;
         Ok(())

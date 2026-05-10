@@ -154,7 +154,10 @@ fn print_human(diff: &GraphDiff) {
     }
 
     if !diff.missing_modules.is_empty() {
-        println!("Declared but missing modules ({}):", diff.missing_modules.len());
+        println!(
+            "Declared but missing modules ({}):",
+            diff.missing_modules.len()
+        );
         for q in &diff.missing_modules {
             println!("  - {}", q);
         }

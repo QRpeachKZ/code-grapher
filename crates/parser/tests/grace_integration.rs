@@ -5,12 +5,12 @@
 //!   - declared `MODULE_CONTRACT` text reaches the file-Module's `contract`;
 //!   - `verify` flags the deliberately undeclared import in the sample.
 
+use code_grapher_core::{CodeEdge, CodeNode, ProjectGraphSource};
 use code_grapher_core::{NodeKind, Parser as ParserTrait};
 use code_grapher_parser::grace::merge::{synthesize_file_module, wire_contains_edges};
 use code_grapher_parser::grace::project::GraceProjectSource;
 use code_grapher_parser::grace::verify::diff_graphs;
 use code_grapher_parser::{GraceParser, PythonParser, RustParser};
-use code_grapher_core::{CodeEdge, CodeNode, ProjectGraphSource};
 use std::fs;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
@@ -66,7 +66,10 @@ fn parse_with_grace(root: &Path) -> (Vec<CodeNode>, Vec<CodeEdge>) {
         all_edges.extend(edges);
         nodes.push(module);
 
-        files_by_ext.entry(ext.clone()).or_default().push(path.clone());
+        files_by_ext
+            .entry(ext.clone())
+            .or_default()
+            .push(path.clone());
         file_contents.push((path, content));
         all_nodes.extend(nodes);
     }
@@ -102,13 +105,20 @@ fn sample_project_has_python_module_nodes_via_grace() {
                 && n.file_path.extension().and_then(|e| e.to_str()) == Some("py")
         })
         .collect();
-    assert!(!py_modules.is_empty(), "no Python file-Module nodes were synthesized");
+    assert!(
+        !py_modules.is_empty(),
+        "no Python file-Module nodes were synthesized"
+    );
     let users = py_modules
         .iter()
         .find(|n| n.file_path.ends_with("api/users.py"))
         .expect("api/users.py module synthesized");
     assert!(
-        users.contract.as_deref().unwrap_or("").contains("REST endpoints"),
+        users
+            .contract
+            .as_deref()
+            .unwrap_or("")
+            .contains("REST endpoints"),
         "MODULE_CONTRACT did not reach the synthetic file-Module: {:?}",
         users.contract
     );
