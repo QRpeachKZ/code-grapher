@@ -19,14 +19,29 @@ exposes the result to clients.
 | `crates/retriever` | Hybrid search + reranker (Candle / HTTP). |
 | `crates/llm` | LLM description generator. |
 | `crates/git-provider` | Remote-repository git operations. |
-| `crates/mcp-server` | MCP tools (search, graph traversal, drift detection). |
-| `crates/cli` | Binary `code-grapher` with subcommands `index`, `serve`, `query`, `verify`, … |
+| `crates/mcp-server` | MCP tools (search, graph traversal, drift detection); stdio + HTTP transports. |
+| `crates/mcp-proxy` | Binary `code-grapher-mcp-proxy`: thin stdio↔HTTP bridge so MCP clients share one warm daemon (no per-session ONNX/index reload). |
+| `crates/cli` | Binary `code-grapher` with subcommands `index`, `serve`, `daemon`, `query`, `projects`, `benchmark`, `semantic-benchmark`, `migrate`, `remote`, `verify`, `start`. |
 
 ## Key traits
 
 - **`Parser`** (sync, per-file): `parse_file`, `extract_edges`, `supports`. Implemented by `PythonParser`, `RustParser`, `GraceParser`.
 - **`ProjectGraphSource`** (sync, project-level): `ingest(project_root) -> ProjectGraph`. Implemented by `GraceProjectSource`. Use this rather than the `Parser` trait when graph data lives outside the source tree (XML manifests, build files, …).
 - **`GraphStore`**, **`VectorStore`**, **`TextStore`**, **`Embedder`**: as described in `core/src/traits.rs`.
+
+## Runtime topology
+
+- **stdio mode** (default): `code-grapher serve` speaks the MCP protocol over
+  stdio. Cold start reloads ONNX models / vector indices each session.
+- **Daemon mode**: `code-grapher daemon` (alias for `serve --transport http`)
+  runs one long-lived HTTP process. MCP clients connect through
+  `code-grapher-mcp-proxy`, a per-session stdio shim that forwards JSON-RPC
+  frames (one per line) to the warm daemon. See
+  `examples/claude_desktop_config_proxy.json` and
+  `examples/com.code-grapher.daemon.plist`.
+- **Remote repositories**: `code-grapher remote <add|list|repos|index|sync>`
+  drives `crates/git-provider` (GitHub / GitLab / Bitbucket) to clone and
+  index repos that are not on the local filesystem, with branch filtering.
 
 ## GRACE backend
 
