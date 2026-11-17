@@ -7,6 +7,7 @@ members = [
     "crates/storage",
     "crates/retriever",
     "crates/mcp-server",
+    "crates/mcp-proxy",
     "crates/llm",
     "crates/cli",
     "crates/git-provider",
@@ -27,6 +28,7 @@ code-grapher-embedder = { path = "crates/embedder", default-features = false }
 code-grapher-storage = { path = "crates/storage" }
 code-grapher-retriever = { path = "crates/retriever", default-features = false }
 code-grapher-mcp-server = { path = "crates/mcp-server" }
+code-grapher-mcp-proxy = { path = "crates/mcp-proxy" }
 code-grapher-llm = { path = "crates/llm" }
 code-grapher-git-provider = { path = "crates/git-provider" }
 
@@ -107,6 +109,9 @@ pulldown-cmark = "0.13"
 serde_yaml = "0.9"
 ignore = "0.4"
 lazy_static = "1.5"
+
+# XML parsing (GRACE manifests)
+quick-xml = { version = "0.36", features = ["serde", "serialize"] }
 regex = "1.10"
 
 # Testing

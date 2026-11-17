@@ -451,7 +451,8 @@ impl OnnxEmbedder {
                 seq_len, attention_mask
             );
             return Err(CodeGrapherError::EmbeddingError(
-                "Mean pooling failed: all tokens are masked (attention_mask is all zeros)".to_string(),
+                "Mean pooling failed: all tokens are masked (attention_mask is all zeros)"
+                    .to_string(),
             ));
         }
 

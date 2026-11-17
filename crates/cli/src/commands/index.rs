@@ -5,11 +5,15 @@ use code_grapher_core::{
     CodeGrapherError, CodeNode, GraphStore, IntegrationLink, IntegrationRole, ProjectInfo,
     ProjectRegistry, TextStore, VectorBackend, VectorStore,
 };
+use code_grapher_core::{NodeKind, Parser as ParserTrait};
 #[cfg(feature = "local")]
 use code_grapher_embedder::create_embedder;
 use code_grapher_embedder::EmbeddingModel;
 use code_grapher_llm::create_generator;
-use code_grapher_parser::{FastApiDetector, HttpxDetector, IntegrationMatcher, PydanticExtractor};
+use code_grapher_parser::{
+    grace::merge::{synthesize_file_module, wire_contains_edges},
+    FastApiDetector, HttpxDetector, IntegrationMatcher, PydanticExtractor,
+};
 use code_grapher_storage::{
     save_graph, IntegrationStore, LanceDbVectorStore, PetGraphStore, QdrantVectorStore,
     TantivyTextStore,
@@ -285,6 +289,15 @@ impl IndexCommand {
             let mut all_edges = Vec::new();
             let mut parse_errors = 0;
 
+            // Detect GRACE mode (auto-active when docs/knowledge-graph.xml exists).
+            let project_ctx = ParserFactory::create_for_project(&self.project)?;
+            if project_ctx.grace.is_some() {
+                self.debug_log(&format!(
+                    "GRACE mode active (manifest at {}/docs/knowledge-graph.xml)",
+                    project_ctx.project_root.display()
+                ));
+            }
+
             let pb = self.create_progress_bar(files_to_index.len() as u64, "Parsing");
 
             // Group files by extension
@@ -316,12 +329,65 @@ impl IndexCommand {
                 if let Some(ext) = ParserFactory::get_extension(file_path) {
                     match ParserFactory::create_parser(&ext) {
                         Ok(parser) => match parser.parse_file(file_path, &content) {
-                            Ok(nodes) => {
+                            Ok(mut nodes) => {
                                 self.debug_log(&format!(
                                     "Parsed {}: {} nodes",
                                     file_path.display(),
                                     nodes.len()
                                 ));
+
+                                // GRACE per-file enrichment: synthesize file-Module
+                                // (with contract + named-block chunks) and wire
+                                // Contains edges to the tree-sitter nodes.
+                                if let Some(ref grace) = project_ctx.grace {
+                                    let grace_nodes =
+                                        grace.parse_file(file_path, &content).unwrap_or_default();
+                                    let mut module_node = grace_nodes
+                                        .into_iter()
+                                        .find(|n| matches!(n.kind, NodeKind::Module));
+
+                                    // Fallback: declared XML contract for files
+                                    // without an in-source MODULE_CONTRACT.
+                                    if module_node.is_none() {
+                                        if let Some(ref pg) = project_ctx.project_graph {
+                                            if let Some(declared_contract) =
+                                                pg.contracts_by_file_path.get(file_path)
+                                            {
+                                                module_node = Some(synthesize_file_module(
+                                                    &project_ctx.project_root,
+                                                    file_path,
+                                                    &content,
+                                                    Some(declared_contract.clone()),
+                                                    &[],
+                                                ));
+                                            }
+                                        }
+                                    } else if module_node
+                                        .as_ref()
+                                        .and_then(|m| m.contract.as_ref())
+                                        .is_none()
+                                    {
+                                        // In-source blocks but no MODULE_CONTRACT: try
+                                        // declared XML contract before falling back.
+                                        if let Some(ref pg) = project_ctx.project_graph {
+                                            if let Some(declared_contract) =
+                                                pg.contracts_by_file_path.get(file_path)
+                                            {
+                                                if let Some(ref mut m) = module_node {
+                                                    m.contract = Some(declared_contract.clone());
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if let Some(module) = module_node {
+                                        let contains_edges =
+                                            wire_contains_edges(module.id, file_path, &nodes);
+                                        all_edges.extend(contains_edges);
+                                        nodes.push(module);
+                                    }
+                                }
+
                                 file_contents.push((file_path.clone(), content));
                                 all_nodes.extend(nodes);
                             }

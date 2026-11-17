@@ -279,7 +279,7 @@ impl GraphStore for PetGraphStore {
 
         let serialized = SerializedGraph { nodes, edges };
 
-        rmp_serde::to_vec(&serialized).map_err(|e| {
+        rmp_serde::to_vec_named(&serialized).map_err(|e| {
             CodeGrapherError::StorageError(format!("Failed to serialize graph: {}", e))
         })
     }
@@ -367,6 +367,7 @@ mod tests {
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         }
     }
 
@@ -440,6 +441,7 @@ mod tests {
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         }
     }
 

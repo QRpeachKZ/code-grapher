@@ -10,6 +10,14 @@
 //! - Chunk-level granularity for fine-grained retrieval
 //! - Flat payload structure for indexed filtering
 
+// `qdrant_client` 1.13 marks the inline `data` / `indices` / `vectors_count`
+// fields of `Vector` as deprecated in favour of the nested `vector::Vector`
+// enum. Constructing through the deprecated fields is intentional here — see
+// the "BUG FIX" comments below at the named-vector construction sites where
+// the constructor variants caused incorrect serialization. Re-enable the
+// deprecation lint when those sites migrate.
+#![allow(deprecated)]
+
 use async_trait::async_trait;
 use chrono::Utc;
 use code_grapher_core::{
@@ -301,10 +309,7 @@ impl QdrantVectorStore {
 
             debug!("Collection '{}' created successfully", self.collection_name);
         } else {
-            debug!(
-                "Collection '{}' already exists",
-                self.collection_name
-            );
+            debug!("Collection '{}' already exists", self.collection_name);
         }
 
         Ok(())
@@ -1598,6 +1603,7 @@ mod tests {
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         }
     }
 

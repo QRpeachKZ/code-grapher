@@ -1,0 +1,299 @@
+<VerificationPlan VERSION="0.2.0">
+  <GlobalPolicy>
+    <log-format>[Module][function][BLOCK_NAME] message</log-format>
+    <deterministic-first>true</deterministic-first>
+    <module-level-focus>Per-crate `cargo test -p &lt;crate&gt; --lib` exercising the trait surface for that crate.</module-level-focus>
+    <wave-level-focus>Crate-level integration tests under `crates/&lt;crate&gt;/tests/` that touch merged surfaces (parser + GRACE manifest, embedder + HTTP, retriever + reranker).</wave-level-focus>
+    <phase-level-focus>`cargo test --workspace` plus `cargo run -- verify --project examples/grace-sample` to confirm drift detection still pins the deliberate drift item.</phase-level-focus>
+    <autonomy-gate>Each module must have at least one module-local check, one wave-level integration test (where applicable), and one log marker before being eligible for autonomous changes.</autonomy-gate>
+    <redaction>Never log raw source contents at INFO; never log API keys or git credentials at any level.</redaction>
+  </GlobalPolicy>
+
+  <CriticalFlows>
+    <VF-001 NAME="IndexThenSearch" USE_CASES="UC-001, UC-002" DATA_FLOW="DF-INDEX, DF-SEARCH" PRIORITY="high">
+      <scenario>Developer indexes examples/grace-sample then runs a query that should match a known function.</scenario>
+      <expected-outcome>The expected file_path and symbol appear in the top-3 hits.</expected-outcome>
+      <required-signals>
+        <log-marker>[Cli][index][BLOCK_PERSIST_STORES]</log-marker>
+        <log-marker>[Retriever][search][BLOCK_FUSE_SCORES]</log-marker>
+        <trace-sequence>BLOCK_WALK_PROJECT -> BLOCK_PARSE_FILE -> BLOCK_PERSIST_STORES -> BLOCK_FUSE_SCORES -> RETURNED</trace-sequence>
+      </required-signals>
+    </VF-001>
+
+    <VF-002 NAME="GraceDriftDetection" USE_CASES="UC-004" DATA_FLOW="DF-VERIFY" PRIORITY="high">
+      <scenario>verify is run against examples/grace-sample, which has a deliberately undeclared import in api/users.py.</scenario>
+      <expected-outcome>GraphDiff.undeclared_edges contains the api/users.py edge; --strict exits 1.</expected-outcome>
+      <required-signals>
+        <log-marker>[Cli][verify][BLOCK_DIFF_GRAPH]</log-marker>
+        <trace-sequence>BLOCK_REPARSE_FRESH -> BLOCK_LIFT_IMPORTS -> BLOCK_DIFF_GRAPH -> RETURNED</trace-sequence>
+      </required-signals>
+    </VF-002>
+
+    <VF-003 NAME="McpVerifyTool" USE_CASES="UC-004" DATA_FLOW="DF-VERIFY" PRIORITY="high">
+      <scenario>An MCP client calls verify_graph_consistency with a project path and receives the same GraphDiff JSON the CLI produces.</scenario>
+      <expected-outcome>Tool response matches `code-grapher verify --json` byte-for-byte modulo timestamps.</expected-outcome>
+      <required-signals>
+        <log-marker>[McpServer][verify_graph_consistency][BLOCK_DISPATCH_TOOL]</log-marker>
+        <trace-sequence>BLOCK_DISPATCH_TOOL -> BLOCK_DIFF_GRAPH -> RETURNED</trace-sequence>
+      </required-signals>
+    </VF-003>
+
+    <VF-004 NAME="CallGraphTraversal" USE_CASES="UC-003" DATA_FLOW="DF-GRAPH-TRAVERSE" PRIORITY="medium">
+      <scenario>get_callers / get_callees over a known symbol in an indexed project.</scenario>
+      <expected-outcome>Direct callers and callees match the source code exactly.</expected-outcome>
+      <required-signals>
+        <log-marker>[McpServer][get_call_graph][BLOCK_TRAVERSE]</log-marker>
+      </required-signals>
+    </VF-004>
+  </CriticalFlows>
+
+  <ModuleVerification>
+    <V-M-CORE MODULE="M-CORE" PRIORITY="high">
+      <test-files>
+        <file>crates/core/src/**/tests.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p code-grapher-core --lib</check-1>
+        <check-2>cargo clippy -p code-grapher-core -- -D warnings</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">CodeNode::to_embedding_text includes the contract field when set.</scenario-1>
+        <scenario-2 kind="success">EdgeKind round-trips through bincode without alignment surprises.</scenario-2>
+      </scenarios>
+      <required-log-markers />
+      <required-trace-assertions>
+        <assertion-1>Empty contract still produces non-empty embedding text fallback.</assertion-1>
+      </required-trace-assertions>
+      <wave-follow-up>Re-run dependent crate tests when CodeNode shape changes.</wave-follow-up>
+      <phase-follow-up>cargo test --workspace</phase-follow-up>
+    </V-M-CORE>
+
+    <V-M-PARSER MODULE="M-PARSER" PRIORITY="high">
+      <test-files>
+        <file>crates/parser/tests/grace_integration.rs</file>
+        <file>crates/parser/tests/cast_integration.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p code-grapher-parser --lib</check-1>
+        <check-2>cargo test -p code-grapher-parser --tests</check-2>
+        <check-3>cargo run -- verify --project examples/grace-sample --json</check-3>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">PythonParser emits Class, Function, Method, and Imports edges from a representative fixture.</scenario-1>
+        <scenario-2 kind="success">RustParser emits Function and inline-mod Module nodes with Imports for `use` statements.</scenario-2>
+        <scenario-3 kind="success">GraceParser extracts MODULE_CONTRACT from consecutive line comments only.</scenario-3>
+        <scenario-4 kind="failure">MODULE_CONTRACT marker inside a Python string literal is ignored (read via tree-sitter `comment` nodes only).</scenario-4>
+        <scenario-5 kind="success">GraceProjectSource parses docs/knowledge-graph.xml exactly once per ingest.</scenario-5>
+        <scenario-6 kind="success">verify against examples/grace-sample reports the deliberate undeclared edge in api/users.py.</scenario-6>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[Parser][parse_file][BLOCK_EXTRACT_CONTRACT_FROM_COMMENTS]</marker-1>
+      </required-log-markers>
+      <required-trace-assertions>
+        <assertion-1>Declared XML edges are NOT inserted into the persisted graph.</assertion-1>
+        <assertion-2>Imports edges are lifted from function-target to module-level before the diff in verify.</assertion-2>
+      </required-trace-assertions>
+      <wave-follow-up>Run grace_integration.rs after any change to GraceParser or GraceProjectSource.</wave-follow-up>
+      <phase-follow-up>cargo test --workspace and verify --strict against examples/grace-sample.</phase-follow-up>
+    </V-M-PARSER>
+
+    <V-M-EMBEDDER MODULE="M-EMBEDDER" PRIORITY="high">
+      <test-files>
+        <file>crates/embedder/tests/http_embedder_integration.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p code-grapher-embedder --lib</check-1>
+        <check-2>cargo test -p code-grapher-embedder --test http_embedder_integration</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">HttpEmbedder retries on 429 with exponential backoff bounded by the configured budget.</scenario-1>
+        <scenario-2 kind="success">OnnxEmbedder produces vectors of the expected dimension for a known input.</scenario-2>
+        <scenario-3 kind="failure">Empty input batch does not panic and returns an empty vector batch.</scenario-3>
+        <scenario-4 kind="failure">--llm path no longer emits empty vectors (regression for f74b14e / 7218351).</scenario-4>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[Embedder][batch_infer][BLOCK_BATCH_INFER]</marker-1>
+      </required-log-markers>
+      <required-trace-assertions />
+      <wave-follow-up>Sanity-check end-to-end search results after embedder changes.</wave-follow-up>
+      <phase-follow-up>cargo test --workspace</phase-follow-up>
+    </V-M-EMBEDDER>
+
+    <V-M-STORAGE MODULE="M-STORAGE" PRIORITY="high">
+      <test-files>
+        <file>crates/storage/src/**/tests.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p code-grapher-storage --lib</check-1>
+        <check-2>cargo clippy -p code-grapher-storage -- -D warnings</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">PetGraphStore round-trips nodes and edges through bincode.</scenario-1>
+        <scenario-2 kind="success">TantivyTextStore lock acquisition follows docs/tantivy_lock_fix_spec.md.</scenario-2>
+        <scenario-3 kind="success">LanceVectorStore upserts then reads vectors of the same dimension.</scenario-3>
+        <scenario-4 kind="failure">Concurrent Tantivy writers do not corrupt the index.</scenario-4>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[Storage][persist][BLOCK_PERSIST_GRAPH]</marker-1>
+      </required-log-markers>
+      <required-trace-assertions>
+        <assertion-1>Graph round-trip is bit-identical for non-GRACE projects regardless of whether a manifest exists.</assertion-1>
+      </required-trace-assertions>
+      <wave-follow-up>Re-run dependent retriever tests after storage shape changes.</wave-follow-up>
+      <phase-follow-up>cargo test --workspace plus a query against an indexed sample.</phase-follow-up>
+    </V-M-STORAGE>
+
+    <V-M-RETRIEVER MODULE="M-RETRIEVER" PRIORITY="medium">
+      <test-files>
+        <file>crates/retriever/tests/http_reranker_integration.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p code-grapher-retriever --lib</check-1>
+        <check-2>cargo test -p code-grapher-retriever --test http_reranker_integration</check-2>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">HybridRetriever fuses dense, sparse, and graph hits deterministically for a fixed seed.</scenario-1>
+        <scenario-2 kind="success">CandleReranker reranks the top-N without changing the candidate set size.</scenario-2>
+        <scenario-3 kind="failure">HttpReranker network errors degrade gracefully to fused-only ranking.</scenario-3>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[Retriever][search][BLOCK_FUSE_SCORES]</marker-1>
+      </required-log-markers>
+      <required-trace-assertions>
+        <assertion-1>Score fusion weights match the documented values in development-plan.xml.</assertion-1>
+      </required-trace-assertions>
+      <wave-follow-up>End-to-end VF-001 IndexThenSearch.</wave-follow-up>
+      <phase-follow-up>cargo test --workspace</phase-follow-up>
+    </V-M-RETRIEVER>
+
+    <V-M-LLM MODULE="M-LLM" PRIORITY="medium">
+      <test-files>
+        <file>crates/llm/src/**/tests.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p code-grapher-llm --lib</check-1>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">LlmDescriber returns a non-empty single-line description for a representative CodeNode.</scenario-1>
+        <scenario-2 kind="failure">LLM HTTP failure surfaces as LlmHttpFailed without panicking.</scenario-2>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[Llm][describe][BLOCK_DESCRIBE_NODE]</marker-1>
+      </required-log-markers>
+      <required-trace-assertions />
+      <wave-follow-up>Verify --llm index path produces non-empty embeddings (regression for f74b14e).</wave-follow-up>
+      <phase-follow-up>cargo test --workspace</phase-follow-up>
+    </V-M-LLM>
+
+    <V-M-GIT-PROVIDER MODULE="M-GIT-PROVIDER" PRIORITY="medium">
+      <test-files>
+        <file>crates/git-provider/src/**/tests.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p code-grapher-git-provider --lib</check-1>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">Shallow clone of a known public ref completes within a network budget.</scenario-1>
+        <scenario-2 kind="failure">Invalid ref returns RefNotFound without leaking credentials in logs.</scenario-2>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[GitProvider][shallow_clone][BLOCK_SHALLOW_CLONE]</marker-1>
+      </required-log-markers>
+      <required-trace-assertions>
+        <assertion-1>No credential or token substring appears in tracing output for any test.</assertion-1>
+      </required-trace-assertions>
+      <wave-follow-up>End-to-end DF-REMOTE-INDEX against a public test repo.</wave-follow-up>
+      <phase-follow-up>cargo test --workspace</phase-follow-up>
+    </V-M-GIT-PROVIDER>
+
+    <V-M-MCP-SERVER MODULE="M-MCP-SERVER" PRIORITY="high">
+      <test-files>
+        <file>crates/mcp-server/src/**/tests.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p code-grapher-mcp-server --lib</check-1>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">verify_graph_consistency returns the same GraphDiff JSON as the CLI for examples/grace-sample.</scenario-1>
+        <scenario-2 kind="success">search_code dispatches to the retriever and returns ranked hits.</scenario-2>
+        <scenario-3 kind="failure">Tool dispatch errors surface as MCP error responses, not panics.</scenario-3>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[McpServer][dispatch_tool][BLOCK_DISPATCH_TOOL]</marker-1>
+      </required-log-markers>
+      <required-trace-assertions>
+        <assertion-1>verify_graph_consistency re-parses from disk; the persisted graph is not consulted for declared edges.</assertion-1>
+      </required-trace-assertions>
+      <wave-follow-up>Run VF-003 end-to-end over the stdio transport.</wave-follow-up>
+      <phase-follow-up>cargo test --workspace plus an MCP smoke test.</phase-follow-up>
+    </V-M-MCP-SERVER>
+
+    <V-M-CLI MODULE="M-CLI" PRIORITY="high">
+      <test-files>
+        <file>crates/cli/src/**/tests.rs</file>
+      </test-files>
+      <module-checks>
+        <check-1>cargo test -p code-grapher-cli --lib</check-1>
+        <check-2>cargo run -- verify --project examples/grace-sample --json</check-2>
+        <check-3>cargo run -- verify --project examples/grace-sample --strict</check-3>
+      </module-checks>
+      <scenarios>
+        <scenario-1 kind="success">`index` then `query` returns a non-empty hit list against examples/grace-sample.</scenario-1>
+        <scenario-2 kind="success">`verify --json` emits a GraphDiff JSON object with the expected bucket keys.</scenario-2>
+        <scenario-3 kind="failure">`verify --strict` exits 1 when any drift bucket is non-empty.</scenario-3>
+      </scenarios>
+      <required-log-markers>
+        <marker-1>[Cli][run_subcommand][BLOCK_RUN_SUBCOMMAND]</marker-1>
+        <marker-2>[Cli][verify][BLOCK_DIFF_GRAPH]</marker-2>
+      </required-log-markers>
+      <required-trace-assertions>
+        <assertion-1>ParserFactory wires GraceProjectSource only when docs/knowledge-graph.xml exists at the project root.</assertion-1>
+      </required-trace-assertions>
+      <wave-follow-up>Run VF-001 and VF-002 end-to-end after CLI changes.</wave-follow-up>
+      <phase-follow-up>cargo test --workspace</phase-follow-up>
+    </V-M-CLI>
+  </ModuleVerification>
+
+  <PhaseGates>
+    <Gate-Phase-0 PHASE="Phase-0">
+      <goal>GRACE bootstrap is complete: docs/*.xml and AGENTS.md exist, examples/grace-sample still pins the deliberate drift item.</goal>
+      <commands>
+        <command-1>cargo run -- verify --project examples/grace-sample --json</command-1>
+        <command-2>cargo test -p code-grapher-parser --test grace_integration</command-2>
+      </commands>
+      <required-evidence>
+        <evidence-1>docs/knowledge-graph.xml, requirements.xml, technology.xml, development-plan.xml, verification-plan.xml, operational-packets.xml all present at project root.</evidence-1>
+        <evidence-2>AGENTS.md contains the GRACE Engineering Protocol.</evidence-2>
+        <evidence-3>grace_integration.rs still passes against examples/grace-sample.</evidence-3>
+      </required-evidence>
+    </Gate-Phase-0>
+
+    <Gate-Phase-1 PHASE="Phase-1">
+      <goal>Each implemented module has at least one module-local check and one wave-level integration test passing on a clean clone.</goal>
+      <commands>
+        <command-1>cargo test --workspace</command-1>
+        <command-2>cargo run -- verify --project examples/grace-sample --strict</command-2>
+      </commands>
+      <required-evidence>
+        <evidence-1>Module-level checks defined in V-M-* are all green.</evidence-1>
+        <evidence-2>VF-001, VF-002, VF-003 pass.</evidence-2>
+      </required-evidence>
+    </Gate-Phase-1>
+
+    <Gate-Phase-2 PHASE="Phase-2">
+      <goal>Adding a parser backend is documented and exercised end-to-end with a stub.</goal>
+      <commands>
+        <command-1>cargo test -p code-grapher-parser --tests</command-1>
+      </commands>
+      <required-evidence>
+        <evidence-1>ParserFactory tests cover the create_for_project path with a stub backend.</evidence-1>
+      </required-evidence>
+    </Gate-Phase-2>
+  </PhaseGates>
+
+  <FailurePackets>
+    <packet-template>
+      <expected-fields>scenario, expected-evidence, observed-evidence, first-divergent-block, next-action</expected-fields>
+    </packet-template>
+  </FailurePackets>
+</VerificationPlan>

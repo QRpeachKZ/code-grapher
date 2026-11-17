@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd agent for the code-grapher MCP daemon.
+
+  Install:
+    cp examples/com.code-grapher.daemon.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) \
+      ~/Library/LaunchAgents/com.code-grapher.daemon.plist
+
+  Restart after edits:
+    launchctl bootout gui/$(id -u)/com.code-grapher.daemon
+    launchctl bootstrap gui/$(id -u) \
+      ~/Library/LaunchAgents/com.code-grapher.daemon.plist
+
+  Logs go to ~/Library/Logs/code-grapher/.
+
+  ProgramArguments points at the cargo install location by default; adjust
+  if you installed code-grapher elsewhere (e.g. /usr/local/bin).
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.code-grapher.daemon</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/USERNAME/.cargo/bin/code-grapher</string>
+        <string>daemon</string>
+        <string>--host</string>
+        <string>127.0.0.1</string>
+        <string>--port</string>
+        <string>3000</string>
+    </array>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>RUST_LOG</key>
+        <string>warn</string>
+        <!-- Uncomment if you keep your config somewhere non-standard.
+        <key>CODE_GRAPHER_CONFIG</key>
+        <string>/Users/USERNAME/.config/code-grapher/application.yml</string>
+        -->
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>ProcessType</key>
+    <string>Background</string>
+
+    <key>StandardOutPath</key>
+    <string>/Users/USERNAME/Library/Logs/code-grapher/daemon.out.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/Users/USERNAME/Library/Logs/code-grapher/daemon.err.log</string>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/USERNAME</string>
+</dict>
+</plist>

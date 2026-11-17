@@ -243,6 +243,7 @@ mod tests {
     }
 
     // Mock vector store
+    #[allow(clippy::type_complexity)]
     struct MockVectorStore {
         nodes: Arc<RwLock<HashMap<Uuid, (CodeNode, Vec<f32>)>>>,
     }
@@ -371,6 +372,7 @@ mod tests {
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         }
     }
 
@@ -382,10 +384,10 @@ mod tests {
 
         let node = create_test_node("calculate_tax");
         vector_store
-            .upsert(&[node.clone()], &[vec![0.5; 384]])
+            .upsert(std::slice::from_ref(&node), &[vec![0.5; 384]])
             .await
             .unwrap();
-        text_store.index(&[node.clone()]).await.unwrap();
+        text_store.index(std::slice::from_ref(&node)).await.unwrap();
 
         let hybrid = HybridSearch::new(&embedder, &vector_store, &text_store);
         let results = hybrid.search("calculate", 10).await.unwrap();
@@ -401,10 +403,10 @@ mod tests {
 
         let node = create_test_node("test_func");
         vector_store
-            .upsert(&[node.clone()], &[vec![0.5; 384]])
+            .upsert(std::slice::from_ref(&node), &[vec![0.5; 384]])
             .await
             .unwrap();
-        text_store.index(&[node.clone()]).await.unwrap();
+        text_store.index(std::slice::from_ref(&node)).await.unwrap();
 
         let hybrid =
             HybridSearch::new(&embedder, &vector_store, &text_store).with_weights(2.0, 1.0);

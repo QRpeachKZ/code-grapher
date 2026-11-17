@@ -1,3 +1,32 @@
+# docker-compose.yml — code-grapher HTTP daemon + Qdrant.
+#
+# Architecture:
+#   ┌──────────────────────┐    POST /mcp    ┌────────────────────┐
+#   │ MCP client on host   │ ───────────────▶│ code-grapher       │
+#   │ (Claude Desktop /    │ ◀───────────────│ daemon container   │
+#   │  Claude Code) +      │                 │ (this compose)     │
+#   │ code-grapher-        │                 │ /health, /ready,   │
+#   │ mcp-proxy stdio      │                 │ /mcp on port 3000  │
+#   └──────────────────────┘                 └─────────┬──────────┘
+#                                                      │ gRPC
+#                                                      ▼
+#                                             ┌────────────────────┐
+#                                             │ qdrant container   │
+#                                             │ 6333/6334          │
+#                                             └────────────────────┘
+#
+# How to wire your MCP client:
+#   1. `docker compose up -d`
+#   2. Install the proxy locally: `cargo install --path crates/mcp-proxy`
+#      (or use the one baked into this image:
+#       `docker exec -i code-grapher code-grapher-mcp-proxy`).
+#   3. Point Claude Desktop at the proxy — see
+#      `examples/claude_desktop_config_proxy.json`.
+#
+# The embedder/reranker/LLM backends live outside this compose file (HTTP
+# endpoints in .claude/workspace/config-docker.yml). If you want to run
+# them as containers too, add their services here and update the URLs.
+
 services:
   code-grapher:
     build:
@@ -5,6 +34,8 @@ services:
       dockerfile: Dockerfile
     container_name: code-grapher
     ports:
+      # Published so the host-side `code-grapher-mcp-proxy` can reach
+      # the daemon at http://127.0.0.1:3000 (its default URL).
       - "3000:3000"
     environment:
       - RUST_LOG=info
@@ -12,6 +43,9 @@ services:
     volumes:
       - code-grapher-data:/app/data
       - ./.claude/workspace/config-docker.yml:/app/config/application.yml:ro
+    # Image's CMD is `daemon --host 0.0.0.0 --port 3000`; override here if
+    # you want a different port or extra flags.
+    # command: ["daemon", "--host", "0.0.0.0", "--port", "3000"]
     depends_on:
       qdrant:
         condition: service_healthy

@@ -1,0 +1,157 @@
+<OperationalPackets VERSION="0.1.0">
+  <ExecutionPacketTemplate>
+    <ExecutionPacket>
+      <module-id>M-PARSER</module-id>
+      <module-name>Parser</module-name>
+      <purpose>Implement an approved change inside the Parser crate without architectural drift.</purpose>
+      <write-scope>
+        <file-1>crates/parser/src/&lt;target_submodule&gt;.rs</file-1>
+        <file-2>crates/parser/tests/&lt;target_submodule&gt;_integration.rs</file-2>
+      </write-scope>
+      <contract-excerpt><![CDATA[
+M-PARSER contract excerpt — see docs/development-plan.xml.
+Tree-sitter `comment` nodes only for MODULE_CONTRACT extraction.
+GraceParser synthesizes one Module per source file.
+Declared XML edges are never persisted.
+      ]]></contract-excerpt>
+      <graph-entry-excerpt><![CDATA[
+<M-PARSER NAME="Parser" TYPE="CORE_LOGIC" STATUS="implemented">
+  <purpose>Tree-sitter Python and Rust + GRACE backend.</purpose>
+  <path>crates/parser/src/lib.rs</path>
+  <depends>M-CORE</depends>
+  <verification-ref>V-M-PARSER</verification-ref>
+</M-PARSER>
+      ]]></graph-entry-excerpt>
+      <dependency-contract-summaries>
+        <dependency-1 module="M-CORE">CodeNode, CodeEdge, NodeKind, EdgeKind, ProjectGraph, Parser, ProjectGraphSource trait surfaces.</dependency-1>
+      </dependency-contract-summaries>
+      <verification-excerpt><![CDATA[
+V-M-PARSER module-checks:
+  cargo test -p code-grapher-parser --lib
+  cargo test -p code-grapher-parser --tests
+  cargo run -- verify --project examples/grace-sample --json
+Required log marker: [Parser][parse_file][BLOCK_EXTRACT_CONTRACT_FROM_COMMENTS]
+Trace assertions:
+  - Declared XML edges are NOT inserted into the persisted graph.
+  - Imports edges are lifted from function-target to module-level before diff.
+      ]]></verification-excerpt>
+      <assumptions>
+        <assumption-1>tree-sitter, tree-sitter-python, tree-sitter-rust pins remain at 0.25.x.</assumption-1>
+        <assumption-2>quick-xml stays on 0.36.x and the streaming Reader API.</assumption-2>
+      </assumptions>
+      <stop-conditions>
+        <condition-1>A new node kind, edge kind, or project source surface is required.</condition-1>
+        <condition-2>The edge-lifting rule must change.</condition-2>
+        <condition-3>The MODULE_CONTRACT extraction would need to read raw text instead of tree-sitter `comment` nodes.</condition-3>
+      </stop-conditions>
+      <retry-budget>2</retry-budget>
+      <checkpoint-fields>
+        <field-1>assumptions-kept</field-1>
+        <field-2>commands-run</field-2>
+        <field-3>evidence-captured</field-3>
+        <field-4>next-action</field-4>
+      </checkpoint-fields>
+      <expected-graph-delta-fields>
+        <field-1>imports</field-1>
+        <field-2>exports</field-2>
+        <field-3>annotations</field-3>
+        <field-4>CrossLinks</field-4>
+      </expected-graph-delta-fields>
+      <expected-verification-delta-fields>
+        <field-1>test-files</field-1>
+        <field-2>module-checks</field-2>
+        <field-3>required-log-markers</field-3>
+        <field-4>follow-up-checks</field-4>
+      </expected-verification-delta-fields>
+      <notes>
+        <note-1>Workers should not read additional context unless the packet is insufficient; cite specific files and line ranges in checkpoint reports.</note-1>
+      </notes>
+    </ExecutionPacket>
+  </ExecutionPacketTemplate>
+
+  <GraphDeltaTemplate>
+    <GraphDelta module="M-PARSER">
+      <imports-added>
+        <import-1>M-CORE</import-1>
+      </imports-added>
+      <imports-removed />
+      <exports-added>
+        <export-1>NewParserBackend</export-1>
+      </exports-added>
+      <exports-removed />
+      <annotations-added>
+        <annotation-1>&lt;class-NewParserBackend PURPOSE="Tree-sitter parser for &lt;language&gt;" /&gt;</annotation-1>
+      </annotations-added>
+      <annotations-removed />
+      <cross-links-added>
+        <CrossLink from="M-PARSER" to="M-CORE" relation="emits CodeNode and CodeEdge defined in core" />
+      </cross-links-added>
+      <cross-links-removed />
+      <notes>
+        <note-1>List only graph facts that actually changed in the code.</note-1>
+      </notes>
+    </GraphDelta>
+  </GraphDeltaTemplate>
+
+  <VerificationDeltaTemplate>
+    <VerificationDelta module="M-PARSER">
+      <test-files-added>
+        <file-1>crates/parser/tests/&lt;target&gt;_integration.rs</file-1>
+      </test-files-added>
+      <test-files-removed />
+      <module-checks>
+        <command-1>cargo test -p code-grapher-parser --lib</command-1>
+        <command-2>cargo test -p code-grapher-parser --test &lt;target&gt;_integration</command-2>
+        <command-3>cargo run -- verify --project examples/grace-sample --json</command-3>
+      </module-checks>
+      <required-log-markers>
+        <marker-1>[Parser][parse_file][BLOCK_EXTRACT_CONTRACT_FROM_COMMENTS]</marker-1>
+      </required-log-markers>
+      <required-trace-assertions>
+        <assertion-1>Imports lifted from function-target to module-level before diff.</assertion-1>
+      </required-trace-assertions>
+      <wave-follow-up>
+        <item-1>Run grace_integration.rs against examples/grace-sample.</item-1>
+      </wave-follow-up>
+      <phase-follow-up>
+        <item-1>cargo test --workspace</item-1>
+      </phase-follow-up>
+    </VerificationDelta>
+  </VerificationDeltaTemplate>
+
+  <FailurePacketTemplate>
+    <FailurePacket>
+      <scenario>verify against examples/grace-sample no longer reports the deliberate undeclared edge in api/users.py.</scenario>
+      <contract-ref>M-PARSER / V-M-PARSER / scenario-6</contract-ref>
+      <expected-evidence>
+        <marker-1>[Cli][verify][BLOCK_DIFF_GRAPH]</marker-1>
+        <assertion-1>GraphDiff.undeclared_edges contains an entry for api/users.py.</assertion-1>
+      </expected-evidence>
+      <observed-evidence>
+        <log-1>[Cli][verify][BLOCK_DIFF_GRAPH] emitted with empty undeclared_edges</log-1>
+        <trace-1>BLOCK_LIFT_IMPORTS produced no module-level edges for api/users.py</trace-1>
+      </observed-evidence>
+      <first-divergent-block>BLOCK_LIFT_IMPORTS</first-divergent-block>
+      <suggested-next-action>Inspect the projection of (from_id, to_id) to (file_path, file_path) for the Python parser; ensure relative-path normalization matches docs/knowledge-graph.xml entries.</suggested-next-action>
+    </FailurePacket>
+  </FailurePacketTemplate>
+
+  <CheckpointReportTemplate>
+    <CheckpointReport>
+      <scope>M-PARSER / step-1</scope>
+      <assumptions-kept>
+        <item-1>tree-sitter pins unchanged.</item-1>
+        <item-2>Edge-lifting rule unchanged.</item-2>
+      </assumptions-kept>
+      <commands-run>
+        <command-1>cargo test -p code-grapher-parser --tests</command-1>
+        <command-2>cargo run -- verify --project examples/grace-sample --json</command-2>
+      </commands-run>
+      <evidence-captured>
+        <item-1>grace_integration.rs passed; verify reported the expected undeclared_edges bucket.</item-1>
+      </evidence-captured>
+      <retry-budget-used>0</retry-budget-used>
+      <next-action>Ready for shared-artifact sync.</next-action>
+    </CheckpointReport>
+  </CheckpointReportTemplate>
+</OperationalPackets>

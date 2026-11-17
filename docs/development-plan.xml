@@ -1,0 +1,407 @@
+<DevelopmentPlan VERSION="0.2.0">
+  <ArchitectureNotes>
+    <objective>Provide deterministic, contract-aware navigation over a hybrid graph + dense + sparse code representation, with GRACE drift detection for governed projects.</objective>
+    <non-goal>Do not pursue cross-language whole-program analysis or rewrite-grade type inference; node kinds are deliberately structural.</non-goal>
+    <risk-1>Edge provenance: declared XML edges are intentionally not persisted; verify must always re-parse fresh and lift function-target Imports to module level before diffing.</risk-1>
+    <risk-2>Storage trait abstraction must not hide backend-specific failure modes (Tantivy locks, Lance compaction, Qdrant network errors).</risk-2>
+    <risk-3>Tree-sitter grammar pins are load-bearing; any bump must be paired with golden-file regeneration and a verify run against examples/grace-sample.</risk-3>
+  </ArchitectureNotes>
+
+  <Modules>
+    <M-CORE NAME="Core" TYPE="UTILITY" LAYER="0" ORDER="1" STATUS="implemented">
+      <contract>
+        <purpose>Define the shared trait surface (Parser, ProjectGraphSource, Embedder, VectorStore, TextStore, GraphStore) and entity types (CodeNode, CodeEdge, NodeKind, EdgeKind, ProjectGraph) every other crate depends on.</purpose>
+        <inputs>
+          <param name="raw" type="various — see per-trait contracts" />
+        </inputs>
+        <outputs>
+          <param name="types" type="CodeNode, CodeEdge, ProjectGraph, GraphDiff" />
+          <param name="traits" type="Parser, ProjectGraphSource, Embedder, VectorStore, TextStore, GraphStore" />
+        </outputs>
+        <errors>
+          <error code="ParseError" />
+          <error code="StorageError" />
+          <error code="EmbeddingError" />
+        </errors>
+      </contract>
+      <interface>
+        <export-CodeNode PURPOSE="Structural code node carrying file_path, line range, kind, name, and contract text" />
+        <export-CodeEdge PURPOSE="Typed edge between code nodes" />
+        <export-Parser PURPOSE="Per-file synchronous parser trait" />
+        <export-ProjectGraphSource PURPOSE="Project-scope ingestion trait" />
+        <export-Embedder PURPOSE="Async embedding trait" />
+      </interface>
+      <depends>none</depends>
+      <target>
+        <source>crates/core/src/lib.rs</source>
+        <tests>crates/core/src/**/tests.rs</tests>
+      </target>
+      <observability>
+        <log-prefix>[Core]</log-prefix>
+        <critical-block>BLOCK_NODE_TO_EMBEDDING_TEXT</critical-block>
+      </observability>
+      <verification-ref>V-M-CORE</verification-ref>
+      <notes>
+        <note-1>CodeNode::to_embedding_text must include the contract field so declared semantics flow into search.</note-1>
+      </notes>
+    </M-CORE>
+
+    <M-PARSER NAME="Parser" TYPE="CORE_LOGIC" LAYER="1" ORDER="1" STATUS="implemented">
+      <contract>
+        <purpose>Parse source files into CodeNode/CodeEdge with tree-sitter; ingest GRACE manifests into ProjectGraph at project scope.</purpose>
+        <inputs>
+          <param name="file_path" type="PathBuf" />
+          <param name="content" type="&amp;str" />
+          <param name="project_root" type="PathBuf" />
+        </inputs>
+        <outputs>
+          <param name="nodes" type="Vec&lt;CodeNode&gt;" />
+          <param name="edges" type="Vec&lt;CodeEdge&gt;" />
+          <param name="project_graph" type="ProjectGraph" />
+        </outputs>
+        <errors>
+          <error code="UnsupportedExtension" />
+          <error code="GraceManifestInvalid" />
+          <error code="TreeSitterTimeout" />
+        </errors>
+      </contract>
+      <interface>
+        <export-PythonParser PURPOSE="Python source parser" />
+        <export-RustParser PURPOSE="Rust source parser" />
+        <export-GraceParser PURPOSE="Per-file GRACE annotation parser" />
+        <export-GraceProjectSource PURPOSE="Project-level GRACE manifest ingestion" />
+      </interface>
+      <depends>M-CORE</depends>
+      <target>
+        <source>crates/parser/src/lib.rs</source>
+        <tests>crates/parser/tests/grace_integration.rs</tests>
+      </target>
+      <observability>
+        <log-prefix>[Parser]</log-prefix>
+        <critical-block>BLOCK_EXTRACT_CONTRACT_FROM_COMMENTS</critical-block>
+      </observability>
+      <verification-ref>V-M-PARSER</verification-ref>
+      <notes>
+        <note-1>MODULE_CONTRACT extraction must read tree-sitter `comment` nodes only; raw text scans are forbidden.</note-1>
+        <note-2>GraceParser synthesizes a single Module node per source file because PythonParser does not, and RustParser only emits Module for inline `mod foo {}`.</note-2>
+      </notes>
+    </M-PARSER>
+
+    <M-EMBEDDER NAME="Embedder" TYPE="INTEGRATION" LAYER="1" ORDER="2" STATUS="implemented">
+      <contract>
+        <purpose>Embed CodeNode embedding text into fixed-dimension dense vectors via ONNX Runtime or HTTP service.</purpose>
+        <inputs>
+          <param name="texts" type="Vec&lt;String&gt;" />
+        </inputs>
+        <outputs>
+          <param name="vectors" type="Vec&lt;Vec&lt;f32&gt;&gt;" />
+        </outputs>
+        <errors>
+          <error code="ModelLoadFailed" />
+          <error code="HttpEmbeddingFailed" />
+        </errors>
+      </contract>
+      <interface>
+        <export-OnnxEmbedder PURPOSE="Local ONNX embedder" />
+        <export-HttpEmbedder PURPOSE="Remote HTTP embedder" />
+      </interface>
+      <depends>M-CORE</depends>
+      <target>
+        <source>crates/embedder/src/lib.rs</source>
+        <tests>crates/embedder/tests/http_embedder_integration.rs</tests>
+      </target>
+      <observability>
+        <log-prefix>[Embedder]</log-prefix>
+        <critical-block>BLOCK_BATCH_INFER</critical-block>
+      </observability>
+      <verification-ref>V-M-EMBEDDER</verification-ref>
+      <notes>
+        <note-1>CoreML execution provider is the preferred backend on Apple Silicon; CPU is the baseline.</note-1>
+      </notes>
+    </M-EMBEDDER>
+
+    <M-STORAGE NAME="Storage" TYPE="DATA_LAYER" LAYER="1" ORDER="3" STATUS="implemented">
+      <contract>
+        <purpose>Persist graph (PetGraph + bincode), dense vectors (Lance / Qdrant), and sparse text (Tantivy).</purpose>
+        <inputs>
+          <param name="nodes" type="Vec&lt;CodeNode&gt;" />
+          <param name="edges" type="Vec&lt;CodeEdge&gt;" />
+          <param name="vectors" type="Vec&lt;Vec&lt;f32&gt;&gt;" />
+        </inputs>
+        <outputs>
+          <param name="store_handles" type="GraphStore + VectorStore + TextStore" />
+        </outputs>
+        <errors>
+          <error code="LockHeld" />
+          <error code="SerializationFailed" />
+        </errors>
+      </contract>
+      <interface>
+        <export-PetGraphStore PURPOSE="Persistent graph store" />
+        <export-LanceVectorStore PURPOSE="Lance dense vector store" />
+        <export-QdrantVectorStore PURPOSE="Qdrant dense vector store" />
+        <export-TantivyTextStore PURPOSE="Tantivy sparse text store" />
+      </interface>
+      <depends>M-CORE</depends>
+      <target>
+        <source>crates/storage/src/lib.rs</source>
+        <tests>crates/storage/src/**/tests.rs</tests>
+      </target>
+      <observability>
+        <log-prefix>[Storage]</log-prefix>
+        <critical-block>BLOCK_PERSIST_GRAPH</critical-block>
+      </observability>
+      <verification-ref>V-M-STORAGE</verification-ref>
+      <notes>
+        <note-1>Tantivy lock handling is documented in docs/tantivy_lock_fix_spec.md; regressions there are a priority bug.</note-1>
+      </notes>
+    </M-STORAGE>
+
+    <M-RETRIEVER NAME="Retriever" TYPE="CORE_LOGIC" LAYER="2" ORDER="1" STATUS="implemented">
+      <contract>
+        <purpose>Compose dense, sparse, and graph signals into ranked hits and rerank via Candle or HTTP service.</purpose>
+        <inputs>
+          <param name="query" type="String" />
+          <param name="top_k" type="usize" />
+        </inputs>
+        <outputs>
+          <param name="hits" type="Vec&lt;RankedHit&gt;" />
+        </outputs>
+        <errors>
+          <error code="StoresUnavailable" />
+          <error code="RerankerFailed" />
+        </errors>
+      </contract>
+      <interface>
+        <export-HybridRetriever PURPOSE="Hybrid score fusion" />
+        <export-CandleReranker PURPOSE="Local cross-encoder reranker" />
+        <export-HttpReranker PURPOSE="Remote reranker client" />
+      </interface>
+      <depends>M-CORE, M-STORAGE, M-EMBEDDER</depends>
+      <target>
+        <source>crates/retriever/src/lib.rs</source>
+        <tests>crates/retriever/tests/http_reranker_integration.rs</tests>
+      </target>
+      <observability>
+        <log-prefix>[Retriever]</log-prefix>
+        <critical-block>BLOCK_FUSE_SCORES</critical-block>
+      </observability>
+      <verification-ref>V-M-RETRIEVER</verification-ref>
+      <notes>
+        <note-1>Score fusion weights are part of the contract; changing them requires a verification update.</note-1>
+      </notes>
+    </M-RETRIEVER>
+
+    <M-LLM NAME="Llm" TYPE="INTEGRATION" LAYER="2" ORDER="2" STATUS="implemented">
+      <contract>
+        <purpose>Generate one-line natural-language descriptions for CodeNodes that lack docstrings or contracts, used by index --llm.</purpose>
+        <inputs>
+          <param name="node" type="CodeNode" />
+        </inputs>
+        <outputs>
+          <param name="description" type="String" />
+        </outputs>
+        <errors>
+          <error code="LlmHttpFailed" />
+        </errors>
+      </contract>
+      <interface>
+        <export-LlmDescriber PURPOSE="LLM-backed describer" />
+      </interface>
+      <depends>M-CORE</depends>
+      <target>
+        <source>crates/llm/src/lib.rs</source>
+        <tests>crates/llm/src/**/tests.rs</tests>
+      </target>
+      <observability>
+        <log-prefix>[Llm]</log-prefix>
+        <critical-block>BLOCK_DESCRIBE_NODE</critical-block>
+      </observability>
+      <verification-ref>V-M-LLM</verification-ref>
+      <notes>
+        <note-1>Empty embedding bug for --llm describes was fixed in commits f74b14e / 7218351; regression must be guarded by tests.</note-1>
+      </notes>
+    </M-LLM>
+
+    <M-GIT-PROVIDER NAME="GitProvider" TYPE="INTEGRATION" LAYER="2" ORDER="3" STATUS="implemented">
+      <contract>
+        <purpose>Clone remote repositories shallowly, resolve refs, and expose source files for indexing.</purpose>
+        <inputs>
+          <param name="remote_url" type="String" />
+          <param name="ref_spec" type="String" />
+        </inputs>
+        <outputs>
+          <param name="local_root" type="PathBuf" />
+        </outputs>
+        <errors>
+          <error code="CloneFailed" />
+          <error code="RefNotFound" />
+        </errors>
+      </contract>
+      <interface>
+        <export-GitProvider PURPOSE="Async git provider" />
+      </interface>
+      <depends>M-CORE</depends>
+      <target>
+        <source>crates/git-provider/src/lib.rs</source>
+        <tests>crates/git-provider/src/**/tests.rs</tests>
+      </target>
+      <observability>
+        <log-prefix>[GitProvider]</log-prefix>
+        <critical-block>BLOCK_SHALLOW_CLONE</critical-block>
+      </observability>
+      <verification-ref>V-M-GIT-PROVIDER</verification-ref>
+      <notes>
+        <note-1>Credentials must never be logged at any level.</note-1>
+      </notes>
+    </M-GIT-PROVIDER>
+
+    <M-MCP-SERVER NAME="McpServer" TYPE="ENTRY_POINT" LAYER="3" ORDER="1" STATUS="implemented">
+      <contract>
+        <purpose>Expose graph traversal, semantic search, similarity, dead-code detection, type analysis, and verify_graph_consistency over MCP (stdio or HTTP transport).</purpose>
+        <inputs>
+          <param name="mcp_request" type="ToolRequest" />
+        </inputs>
+        <outputs>
+          <param name="mcp_response" type="ToolResponse" />
+        </outputs>
+        <errors>
+          <error code="ProjectNotIndexed" />
+          <error code="ToolDispatchFailed" />
+        </errors>
+      </contract>
+      <interface>
+        <export-search_code PURPOSE="Hybrid semantic search tool" />
+        <export-get_call_graph PURPOSE="Call graph traversal tool" />
+        <export-find_similar_code PURPOSE="Embedding-similarity tool" />
+        <export-analyze_impact PURPOSE="Transitive impact tool" />
+        <export-find_dead_code PURPOSE="Dead-code detection tool" />
+        <export-verify_graph_consistency PURPOSE="GRACE drift detection tool returning GraphDiff" />
+        <export-remote_index PURPOSE="On-demand remote repository indexing tool" />
+      </interface>
+      <depends>M-CORE, M-PARSER, M-STORAGE, M-RETRIEVER, M-EMBEDDER, M-LLM, M-GIT-PROVIDER</depends>
+      <target>
+        <source>crates/mcp-server/src/lib.rs</source>
+        <tests>crates/mcp-server/src/**/tests.rs</tests>
+      </target>
+      <observability>
+        <log-prefix>[McpServer]</log-prefix>
+        <critical-block>BLOCK_DISPATCH_TOOL</critical-block>
+      </observability>
+      <verification-ref>V-M-MCP-SERVER</verification-ref>
+      <notes>
+        <note-1>verify_graph_consistency must re-parse from disk; reading the persisted graph would mask drift.</note-1>
+      </notes>
+    </M-MCP-SERVER>
+
+    <M-CLI NAME="Cli" TYPE="ENTRY_POINT" LAYER="3" ORDER="2" STATUS="implemented">
+      <contract>
+        <purpose>Provide the code-grapher binary with index, serve, query, verify, and list-projects subcommands.</purpose>
+        <inputs>
+          <param name="argv" type="Vec&lt;String&gt;" />
+        </inputs>
+        <outputs>
+          <param name="exit_code" type="i32" />
+          <param name="stdout" type="human or JSON" />
+        </outputs>
+        <errors>
+          <error code="ConfigInvalid" />
+          <error code="SubcommandFailed" />
+        </errors>
+      </contract>
+      <interface>
+        <export-index PURPOSE="Index subcommand" />
+        <export-serve PURPOSE="Serve subcommand" />
+        <export-query PURPOSE="Query subcommand" />
+        <export-verify PURPOSE="Verify subcommand" />
+        <export-ParserFactory PURPOSE="Per-extension parser factory" />
+      </interface>
+      <depends>M-CORE, M-PARSER, M-STORAGE, M-RETRIEVER, M-EMBEDDER, M-MCP-SERVER, M-LLM, M-GIT-PROVIDER</depends>
+      <target>
+        <source>crates/cli/src/main.rs</source>
+        <tests>crates/cli/src/**/tests.rs</tests>
+      </target>
+      <observability>
+        <log-prefix>[Cli]</log-prefix>
+        <critical-block>BLOCK_RUN_SUBCOMMAND</critical-block>
+      </observability>
+      <verification-ref>V-M-CLI</verification-ref>
+      <notes>
+        <note-1>verify --strict exits 1 on any drift; verify --json emits the GraphDiff that the MCP tool also returns.</note-1>
+      </notes>
+    </M-CLI>
+  </Modules>
+
+  <DataFlow>
+    <DF-INDEX NAME="IndexProject" TRIGGER="`code-grapher index` or remote_index MCP tool">
+      <step-1>CLI walks the project root and selects per-file parsers via ParserFactory.</step-1>
+      <step-2>If docs/knowledge-graph.xml is present, GraceProjectSource ingests it once and contracts are attached to synthesized Module nodes.</step-2>
+      <step-3>Per-file parsers emit CodeNode and CodeEdge sequences.</step-3>
+      <step-4>Embedder batches CodeNode::to_embedding_text and produces dense vectors.</step-4>
+      <step-5>Storage persists nodes and edges into PetGraphStore, vectors into Lance or Qdrant, and text into Tantivy.</step-5>
+      <evidence>[Cli][index][BLOCK_PERSIST_STORES] emits a summary with node count, edge count, and vector dimension.</evidence>
+    </DF-INDEX>
+
+    <DF-SEARCH NAME="HybridSearch" TRIGGER="search_code MCP tool or `code-grapher query`">
+      <step-1>Embedder embeds the query string.</step-1>
+      <step-2>HybridRetriever pulls dense hits from VectorStore, sparse hits from TextStore, and graph-expanded hits from GraphStore.</step-2>
+      <step-3>Score fusion produces a candidate set; CandleReranker or HttpReranker reranks the top-N.</step-3>
+      <step-4>MCP server returns hits with file_path, line range, snippet, and rank score.</step-4>
+      <evidence>[Retriever][search][BLOCK_FUSE_SCORES] log marker emitted once per query.</evidence>
+    </DF-SEARCH>
+
+    <DF-VERIFY NAME="GraceDriftDetection" TRIGGER="`code-grapher verify` or verify_graph_consistency MCP tool">
+      <step-1>Re-parse the project from disk (never the persisted graph).</step-1>
+      <step-2>Re-read docs/knowledge-graph.xml via GraceProjectSource.</step-2>
+      <step-3>Lift function-target Imports edges to module-level by projecting (from_id, to_id) to (file_path, file_path).</step-3>
+      <step-4>Diff produces buckets: missing_modules, undeclared_modules, renamed_modules, missing_edges, undeclared_edges, export_mismatches.</step-4>
+      <step-5>Emit human summary, JSON, or non-zero exit (verify --strict).</step-5>
+      <evidence>[Cli][verify][BLOCK_DIFF_GRAPH] emits per-bucket counts; integration test grace_integration.rs pins the deliberate drift in examples/grace-sample.</evidence>
+    </DF-VERIFY>
+
+    <DF-GRAPH-TRAVERSE NAME="CallGraphTraversal" TRIGGER="get_callers, get_callees, get_call_graph MCP tools">
+      <step-1>Resolve target symbol to a CodeNode via name + file_path lookup in GraphStore.</step-1>
+      <step-2>Walk Calls and Contains edges in the requested direction up to a depth bound.</step-2>
+      <step-3>Return the subgraph as nodes + edges.</step-3>
+      <evidence>[McpServer][get_call_graph][BLOCK_TRAVERSE] log marker emitted per request.</evidence>
+    </DF-GRAPH-TRAVERSE>
+
+    <DF-REMOTE-INDEX NAME="RemoteIndex" TRIGGER="remote_index MCP tool">
+      <step-1>GitProvider shallow-clones the remote ref into a temporary working directory.</step-1>
+      <step-2>DF-INDEX runs against the local copy.</step-2>
+      <step-3>The cloned working directory is registered as a named project for subsequent search tools.</step-3>
+      <evidence>[GitProvider][shallow_clone][BLOCK_SHALLOW_CLONE] succeeds and is followed by the standard DF-INDEX evidence.</evidence>
+    </DF-REMOTE-INDEX>
+  </DataFlow>
+
+  <ImplementationOrder>
+    <Phase-0 name="GraceBootstrap" status="in-progress">
+      <goal>Establish docs/*.xml, AGENTS.md, and verification scaffolding so future GRACE-driven changes are governed.</goal>
+      <step-1 module="M-PARSER" status="done" verification="V-M-PARSER">GRACE backend, contract field, verify drift detection (commit 80b531f).</step-1>
+      <step-2 module="docs" status="in-progress" verification="V-DOCS">Initialize docs/knowledge-graph.xml, requirements.xml, technology.xml, development-plan.xml, verification-plan.xml, operational-packets.xml at project root.</step-2>
+      <step-3 module="AGENTS" status="in-progress" verification="V-DOCS">Replace bd-flavored AGENTS.md with the GRACE Engineering Protocol.</step-3>
+    </Phase-0>
+
+    <Phase-1 name="VerificationDeepening" status="pending">
+      <goal>Each implemented module gains module-local tests, log markers, and trace assertions wired into verification-plan.xml.</goal>
+      <step-1 module="M-PARSER" status="pending" verification="V-M-PARSER">Pin tree-sitter golden fixtures for Python and Rust; add a regression for MODULE_CONTRACT inside string literals.</step-1>
+      <step-2 module="M-STORAGE" status="pending" verification="V-M-STORAGE">Add Tantivy lock-fix regression and Lance round-trip parity tests.</step-2>
+      <step-3 module="M-RETRIEVER" status="pending" verification="V-M-RETRIEVER">Lock score-fusion weights with a deterministic fixture set.</step-3>
+      <step-4 module="M-MCP-SERVER" status="pending" verification="V-M-MCP-SERVER">End-to-end test that drives verify_graph_consistency over stdio MCP transport.</step-4>
+    </Phase-1>
+
+    <Phase-2 name="ParserBackendExtensibility" status="pending">
+      <goal>Make adding a parser backend a one-day task: clear factory wiring and contract for ProjectGraphSource.</goal>
+      <step-1 module="M-PARSER" status="pending" verification="V-M-PARSER">Document and test the ParserFactory::create_for_project path with a synthetic third backend stub.</step-1>
+    </Phase-2>
+  </ImplementationOrder>
+
+  <ExecutionPolicy>
+    <default-profile>balanced</default-profile>
+    <controller-owns>docs/development-plan.xml, docs/knowledge-graph.xml, docs/verification-plan.xml, docs/operational-packets.xml, docs/requirements.xml, docs/technology.xml, AGENTS.md</controller-owns>
+    <worker-owns>Only crate source files and tests inside the approved write scope listed in the execution packet.</worker-owns>
+    <max-fix-attempts-per-step>2</max-fix-attempts-per-step>
+    <replan-trigger>New parser backend, new storage backend, new MCP tool, contradiction between knowledge-graph.xml and crate layout, or any change to the edge-lifting rule.</replan-trigger>
+    <checkpoint-requirement>Every step must leave assumptions kept, cargo commands run with flags, evidence (test output excerpt or GraphDiff JSON), and the next action.</checkpoint-requirement>
+  </ExecutionPolicy>
+</DevelopmentPlan>

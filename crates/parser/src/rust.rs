@@ -409,6 +409,7 @@ impl RustParser {
                                     branch_tag: code_grapher_core::BranchTag::default(),
                                     commit_sha: None,
                                     remote_url: None,
+                                    contract: None,
                                 });
                             }
                             if !body_cursor.goto_next_sibling() {
@@ -502,6 +503,7 @@ impl RustParser {
                                     branch_tag: code_grapher_core::BranchTag::default(),
                                     commit_sha: None,
                                     remote_url: None,
+                                    contract: None,
                                 });
                             }
                             if !body_cursor.goto_next_sibling() {
@@ -963,6 +965,7 @@ impl Parser for RustParser {
                             branch_tag: code_grapher_core::BranchTag::default(),
                             commit_sha: None,
                             remote_url: None,
+                            contract: None,
                         });
                     }
                     // Functions inside impl are handled in impl_item
@@ -1007,6 +1010,7 @@ impl Parser for RustParser {
                         branch_tag: code_grapher_core::BranchTag::default(),
                         commit_sha: None,
                         remote_url: None,
+                        contract: None,
                     });
                 }
                 "enum_item" => {
@@ -1049,6 +1053,7 @@ impl Parser for RustParser {
                         branch_tag: code_grapher_core::BranchTag::default(),
                         commit_sha: None,
                         remote_url: None,
+                        contract: None,
                     });
                 }
                 "trait_item" => {
@@ -1091,6 +1096,7 @@ impl Parser for RustParser {
                         branch_tag: code_grapher_core::BranchTag::default(),
                         commit_sha: None,
                         remote_url: None,
+                        contract: None,
                     });
 
                     // Extract trait methods
@@ -1158,6 +1164,7 @@ impl Parser for RustParser {
                         branch_tag: code_grapher_core::BranchTag::default(),
                         commit_sha: None,
                         remote_url: None,
+                        contract: None,
                     });
 
                     // For inline modules, add children with updated context

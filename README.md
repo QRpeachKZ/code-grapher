@@ -68,6 +68,67 @@ Add to your Claude Desktop config (`~/Library/Application Support/Claude/claude_
 
 Now Claude can search your codebase, find definitions, trace call graphs, and more.
 
+> ⚠️ **Stdio mode reloads ONNX models on every MCP session** (~600 MB per
+> client). If you use Claude Desktop, Claude Code, and Cursor at the same
+> time, that triples. The next section walks you through the recommended
+> setup — a single shared daemon plus a tiny stdio proxy.
+
+### HTTP Daemon + Stdio Proxy (recommended)
+
+The preferred topology is one long-running daemon that loads the embedder
+and vector index once, plus a thin `code-grapher-mcp-proxy` binary that each
+MCP client launches per session.
+
+```
+Claude Desktop ┐
+Claude Code   ─┼─► code-grapher-mcp-proxy (stdio)  ─►  code-grapher daemon (HTTP)
+Cursor        ─┘                                       (warm ONNX + vector index)
+```
+
+#### 1. Start the daemon
+
+```bash
+code-grapher daemon --port 3000
+```
+
+For permanent installation on macOS, drop the example launchd plist in
+`examples/com.code-grapher.daemon.plist` into `~/Library/LaunchAgents/` and
+load it:
+
+```bash
+cp examples/com.code-grapher.daemon.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.code-grapher.daemon.plist
+```
+
+The daemon also exposes a liveness probe at `GET /health` and a readiness
+probe at `GET /ready`.
+
+#### 2. Point your MCP client at the proxy
+
+```json
+{
+  "mcpServers": {
+    "code-grapher": {
+      "command": "code-grapher-mcp-proxy",
+      "args": [],
+      "env": {
+        "CODE_GRAPHER_URL": "http://127.0.0.1:3000"
+      }
+    }
+  }
+}
+```
+
+A complete copy lives in `examples/claude_desktop_config_proxy.json`.
+
+The proxy weighs in at a few MB of memory, starts in milliseconds, and
+forwards JSON-RPC frames verbatim — so any MCP client that knows how to
+spawn a stdio server keeps working unchanged.
+
+> **Caveat:** the daemon currently keeps a single global "selected project"
+> across all clients. If multiple clients are pointed at different projects
+> simultaneously, each session should call `select_project` at start-up.
+
 ## MCP Tools
 
 **22 tools** for code understanding and analysis.
@@ -166,8 +227,10 @@ code-grapher benchmark --db all
 ```bash
 code-grapher index                    # Index current project
 code-grapher index --db qdrant        # Use Qdrant backend
-code-grapher serve                    # Start MCP server (stdio)
-code-grapher serve --transport http --port 3000  # HTTP mode
+code-grapher serve                    # Start MCP server (stdio, legacy)
+code-grapher serve --transport http --port 3000  # HTTP mode (legacy)
+code-grapher daemon --port 3000       # Long-running HTTP daemon (preferred)
+code-grapher-mcp-proxy                # Thin stdio↔HTTP bridge for MCP clients
 code-grapher start                    # Index + serve
 code-grapher query "auth logic"       # Quick search
 code-grapher query "auth" --hybrid --rerank  # Hybrid search with reranking

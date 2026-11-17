@@ -741,6 +741,7 @@ impl Parser for PythonParser {
                             branch_tag: code_grapher_core::BranchTag::default(),
                             commit_sha: None,
                             remote_url: None,
+                            contract: None,
                         });
 
                         // Enter class context
@@ -865,6 +866,7 @@ impl Parser for PythonParser {
                             branch_tag: code_grapher_core::BranchTag::default(),
                             commit_sha: None,
                             remote_url: None,
+                            contract: None,
                         });
                     }
                 }

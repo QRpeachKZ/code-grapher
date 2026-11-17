@@ -4,8 +4,8 @@ mod parser_factory;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use commands::{
-    BenchmarkCommand, IndexCommand, MigrateCommand, ProjectsCommand, QueryCommand, RemoteCommand,
-    SemanticBenchmarkCommand, ServeCommand,
+    BenchmarkCommand, DaemonCommand, IndexCommand, MigrateCommand, ProjectsCommand, QueryCommand,
+    RemoteCommand, SemanticBenchmarkCommand, ServeCommand, VerifyCommand,
 };
 use tracing_subscriber::{fmt, EnvFilter};
 
@@ -23,8 +23,14 @@ enum Commands {
     /// Index the current project
     Index(IndexCommand),
 
-    /// Start the MCP server
+    /// Start the MCP server (stdio by default; pass --transport http for daemon mode)
     Serve(ServeCommand),
+
+    /// Start the long-running HTTP daemon (alias for `serve --transport http`).
+    ///
+    /// Pair with `code-grapher-mcp-proxy` so MCP clients share a single
+    /// warm process and avoid reloading ONNX models per session.
+    Daemon(DaemonCommand),
 
     /// Quick search without starting server
     Query(QueryCommand),
@@ -44,6 +50,9 @@ enum Commands {
     /// Manage remote repositories
     Remote(RemoteCommand),
 
+    /// Verify the GRACE-declared graph against actual code structure
+    Verify(VerifyCommand),
+
     /// Index and start server (convenience command)
     Start {
         /// Project path (default: current directory)
@@ -56,11 +65,10 @@ enum Commands {
 async fn main() -> Result<()> {
     let cli = Cli::parse();
 
-    // Initialize logging (skip for serve command to avoid interfering with MCP protocol)
+    // Initialize logging (route serve/daemon logs to stderr so they never
+    // collide with MCP JSON-RPC frames on stdout).
     match &cli.command {
-        Commands::Serve(_) => {
-            // For serve command, disable logging to avoid mixing with MCP JSON output
-            // Redirect to stderr without colors
+        Commands::Serve(_) | Commands::Daemon(_) => {
             let filter =
                 EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn"));
 
@@ -100,12 +108,14 @@ async fn main() -> Result<()> {
     match cli.command {
         Commands::Index(cmd) => cmd.execute().await,
         Commands::Serve(cmd) => cmd.execute().await,
+        Commands::Daemon(cmd) => cmd.execute().await,
         Commands::Query(cmd) => cmd.execute().await,
         Commands::Projects(cmd) => cmd.execute().await,
         Commands::Benchmark(cmd) => cmd.execute().await,
         Commands::SemanticBenchmark(cmd) => cmd.execute().await,
         Commands::Migrate(cmd) => cmd.execute().await,
         Commands::Remote(cmd) => cmd.execute().await,
+        Commands::Verify(cmd) => cmd.execute().await,
         Commands::Start { project } => {
             // First index (use bge-small for best CoreML performance on macOS)
             let index_cmd = IndexCommand {

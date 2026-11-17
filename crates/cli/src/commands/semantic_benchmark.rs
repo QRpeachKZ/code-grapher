@@ -459,6 +459,7 @@ impl SemanticBenchmarkCommand {
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         // DISTRACTOR: Similar function name, different purpose
@@ -489,6 +490,7 @@ impl SemanticBenchmarkCommand {
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         // DISTRACTOR: Email sending (not validation)
@@ -520,6 +522,7 @@ impl SemanticBenchmarkCommand {
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         // DISTRACTOR: Email template rendering
@@ -552,6 +555,7 @@ impl SemanticBenchmarkCommand {
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         // DISTRACTOR: Email config
@@ -584,6 +588,7 @@ impl SemanticBenchmarkCommand {
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         test_cases.push(SemanticTestCase {
@@ -627,6 +632,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
                             branch_tag: code_grapher_core::BranchTag::default(),
                             commit_sha: None,
                             remote_url: None,
+                            contract: None,
         });
 
         // DISTRACTOR: Specific exception class
@@ -658,6 +664,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         // DISTRACTOR: Error logging utility
@@ -688,6 +695,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         // DISTRACTOR: Error response formatter
@@ -719,6 +727,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         test_cases.push(SemanticTestCase {
@@ -778,6 +787,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         // DISTRACTOR: Cache clearing
@@ -809,6 +819,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         // DISTRACTOR: Cache statistics
@@ -839,6 +850,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         // DISTRACTOR: Redis connection (not TTL cache)
@@ -869,6 +881,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         test_cases.push(SemanticTestCase {
@@ -922,6 +935,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         // DISTRACTOR: JWT creation (not verification)
@@ -954,6 +968,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         // DISTRACTOR: Password hashing (not JWT)
@@ -984,6 +999,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         // DISTRACTOR: User authentication (uses JWT but not the verifier)
@@ -1018,6 +1034,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         test_cases.push(SemanticTestCase {
@@ -1072,6 +1089,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         // DISTRACTOR: Database engine creation
@@ -1102,6 +1120,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         // DISTRACTOR: Raw SQL query execution
@@ -1135,6 +1154,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         test_cases.push(SemanticTestCase {
@@ -1190,6 +1210,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         // DISTRACTOR: Single item processor
@@ -1222,6 +1243,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         // DISTRACTOR: Data serialization
@@ -1252,6 +1274,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         test_cases.push(SemanticTestCase {
@@ -1312,6 +1335,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         // DISTRACTOR: Simple retry without backoff
@@ -1345,6 +1369,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         // DISTRACTOR: Circuit breaker (different pattern)
@@ -1381,6 +1406,7 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
             branch_tag: code_grapher_core::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         });
 
         test_cases.push(SemanticTestCase {

@@ -1,10 +1,23 @@
 use anyhow::Result;
-use code_grapher_core::Parser;
-use code_grapher_parser::{PythonParser, RustParser};
-use std::path::Path;
+use code_grapher_core::{Parser, ProjectGraph, ProjectGraphSource};
+use code_grapher_parser::{
+    grace::project::GraceProjectSource, GraceParser, PythonParser, RustParser,
+};
+use std::path::{Path, PathBuf};
 
 /// Multi-language parser factory that selects the appropriate parser based on file extension
 pub struct ParserFactory;
+
+/// Per-project parser bundle that carries the optional GRACE pieces.
+///
+/// `grace` and `project_graph` are populated only when the project carries a
+/// readable `docs/knowledge-graph.xml`. A malformed or unreadable manifest
+/// degrades to `None` with a warning so non-GRACE behaviour is preserved.
+pub struct ProjectContext {
+    pub project_root: PathBuf,
+    pub grace: Option<GraceParser>,
+    pub project_graph: Option<ProjectGraph>,
+}
 
 impl ParserFactory {
     /// Create a parser for the given file extension
@@ -33,6 +46,52 @@ impl ParserFactory {
         } else {
             false
         }
+    }
+
+    /// Build a `ProjectContext` for a project root. Detects GRACE mode by
+    /// presence of `docs/knowledge-graph.xml`. A malformed manifest degrades
+    /// to non-GRACE mode with a warning rather than aborting indexing.
+    pub fn create_for_project(project_root: &Path) -> Result<ProjectContext> {
+        let project_root = project_root.to_path_buf();
+        if !GraceProjectSource::is_present(&project_root) {
+            return Ok(ProjectContext {
+                project_root,
+                grace: None,
+                project_graph: None,
+            });
+        }
+
+        let source = GraceProjectSource::new();
+        let project_graph = match source.ingest(&project_root) {
+            Ok(g) => Some(g),
+            Err(e) => {
+                tracing::warn!(
+                    "GRACE manifest at {}/docs/knowledge-graph.xml could not be parsed; \
+                     falling back to non-GRACE mode: {}",
+                    project_root.display(),
+                    e
+                );
+                None
+            }
+        };
+
+        let grace = if project_graph.is_some() {
+            match GraceParser::new(project_root.clone()) {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    tracing::warn!("Failed to construct GraceParser: {}", e);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        Ok(ProjectContext {
+            project_root,
+            grace,
+            project_graph,
+        })
     }
 }
 

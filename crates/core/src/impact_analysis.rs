@@ -574,6 +574,7 @@ mod tests {
             branch_tag: crate::BranchTag::default(),
             commit_sha: None,
             remote_url: None,
+            contract: None,
         }
     }
 }

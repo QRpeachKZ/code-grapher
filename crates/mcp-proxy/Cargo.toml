@@ -1,0 +1,43 @@
+[package]
+name = "code-grapher-mcp-proxy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Thin stdio↔HTTP bridge that forwards MCP JSON-RPC traffic to a long-running code-grapher daemon."
+
+[[bin]]
+name = "code-grapher-mcp-proxy"
+path = "src/main.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+# Async runtime — only the bits the proxy actually uses.
+tokio = { workspace = true }
+
+# HTTP client (rustls so we don't drag in OpenSSL on macOS).
+reqwest = { workspace = true }
+
+# JSON-RPC envelope parsing — only to recover request ids when an error
+# happens, not for full schema validation.
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# CLI parsing.
+clap = { workspace = true }
+
+# Error handling — the proxy is a thin binary, anyhow is appropriate.
+anyhow = { workspace = true }
+
+# Logging to stderr only (stdout is reserved for JSON-RPC responses).
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+wiremock = { workspace = true }
+# End-to-end test stands up a real HTTP server that mimics the daemon.
+axum = { workspace = true }

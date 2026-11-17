@@ -1,0 +1,104 @@
+<RequirementsAnalysis VERSION="0.2.0">
+  <Project>
+    <name>code-grapher</name>
+    <annotation>Local Graph RAG for semantic code indexing with MCP integration. Provides LLM clients with deterministic navigation over a hybrid graph + dense + sparse representation of a codebase, with optional GRACE manifest awareness for contract-driven retrieval and drift detection.</annotation>
+    <keywords>graph rag, code indexing, tree-sitter, mcp, semantic search, embeddings, knowledge graph, dependency analysis, drift detection, hybrid retrieval</keywords>
+  </Project>
+
+  <Actors>
+    <actor-Developer>End-user developer running code-grapher locally to index a project and query it from an LLM-aware editor.</actor-Developer>
+    <actor-LlmClient>Automated MCP client (Claude Code, IDE extension) that issues tool calls against the running MCP server.</actor-LlmClient>
+    <actor-Operator>Operator running code-grapher as a long-lived service, indexing remote repositories on demand.</actor-Operator>
+  </Actors>
+
+  <UseCases>
+    <UC-001>
+      <Actor>Developer</Actor>
+      <Action>Indexes a local project</Action>
+      <Goal>Build a hybrid graph + dense + sparse representation persisted on disk.</Goal>
+      <Preconditions>Project root exists; embedding model is reachable; supported source files (Python, Rust) are present.</Preconditions>
+      <AcceptanceCriteria>`code-grapher index --path PROJECT` exits 0; graph, vector, and text stores contain non-empty data; subsequent `query` returns results.</AcceptanceCriteria>
+      <Priority>high</Priority>
+      <RelatedFlows>DF-INDEX</RelatedFlows>
+    </UC-001>
+
+    <UC-002>
+      <Actor>LlmClient</Actor>
+      <Action>Calls MCP search tools</Action>
+      <Goal>Receive top-k semantically and structurally relevant code nodes for a natural-language query.</Goal>
+      <Preconditions>Project is indexed; MCP server is running; client is connected via stdio or HTTP.</Preconditions>
+      <AcceptanceCriteria>`search_code` returns ranked hits with file_path, line range, and snippet; latency stays within p95 budget.</AcceptanceCriteria>
+      <Priority>high</Priority>
+      <RelatedFlows>DF-SEARCH</RelatedFlows>
+    </UC-002>
+
+    <UC-003>
+      <Actor>LlmClient</Actor>
+      <Action>Traverses the call graph</Action>
+      <Goal>Answer "what calls X / what does X call" deterministically.</Goal>
+      <Preconditions>Indexed project contains parsed Calls edges.</Preconditions>
+      <AcceptanceCriteria>`get_callers` and `get_callees` return correct neighbours for a known symbol.</AcceptanceCriteria>
+      <Priority>high</Priority>
+      <RelatedFlows>DF-GRAPH-TRAVERSE</RelatedFlows>
+    </UC-003>
+
+    <UC-004>
+      <Actor>Developer</Actor>
+      <Action>Runs verify against a GRACE manifest</Action>
+      <Goal>Detect drift between docs/knowledge-graph.xml and current source: missing modules, undeclared modules, renames, edge drift, export mismatches.</Goal>
+      <Preconditions>Project root contains docs/knowledge-graph.xml.</Preconditions>
+      <AcceptanceCriteria>`code-grapher verify --project PROJECT [--json] [--strict]` returns a GraphDiff; --strict exits 1 if any drift bucket is non-empty.</AcceptanceCriteria>
+      <Priority>high</Priority>
+      <RelatedFlows>DF-VERIFY</RelatedFlows>
+    </UC-004>
+
+    <UC-005>
+      <Actor>Operator</Actor>
+      <Action>Indexes a remote repository on demand</Action>
+      <Goal>Make a remote repository searchable without manual cloning.</Goal>
+      <Preconditions>Network access to the remote; ref is resolvable.</Preconditions>
+      <AcceptanceCriteria>`remote_index` MCP tool clones, parses, and persists the project; subsequent search tools return results scoped to that project.</AcceptanceCriteria>
+      <Priority>medium</Priority>
+      <RelatedFlows>DF-REMOTE-INDEX</RelatedFlows>
+    </UC-005>
+
+    <UC-006>
+      <Actor>Developer</Actor>
+      <Action>Runs incremental re-index</Action>
+      <Goal>Reflect file changes without re-parsing the whole project.</Goal>
+      <Preconditions>Project is already indexed; changed files are tracked by git or mtime.</Preconditions>
+      <AcceptanceCriteria>Re-running `index` only re-parses changed files; stale nodes/edges are removed; query results reflect current code.</AcceptanceCriteria>
+      <Priority>medium</Priority>
+      <RelatedFlows>DF-INDEX</RelatedFlows>
+    </UC-006>
+  </UseCases>
+
+  <NonGoals>
+    <item-1>No support for languages outside Python, Rust, and Markdown in v0.2 — additional parser backends are documented but not bundled.</item-1>
+    <item-2>No multi-tenant SaaS deployment — the system targets local or single-operator service usage.</item-2>
+    <item-3>No write access to source files — code-grapher is strictly read-only against the analyzed project.</item-3>
+    <item-4>No replacement for general-purpose LLM agents — code-grapher provides retrieval and navigation primitives, not autonomous code generation.</item-4>
+  </NonGoals>
+
+  <Constraints>
+    <constraint-1>Must run on macOS (Darwin), Linux, and Windows; Apple Silicon support via CoreML execution provider for ONNX.</constraint-1>
+    <constraint-2>All embeddings, retrieval, and graph storage must work fully offline; remote LLM and remote embedder are opt-in.</constraint-2>
+    <constraint-3>Persistent stores must survive process restart and be portable across machines of the same OS family.</constraint-3>
+    <constraint-4>GRACE drift detection must re-parse fresh from disk and never trust the persisted graph as ground truth.</constraint-4>
+    <constraint-5>Adding a GRACE manifest must not change persisted graph storage round-trips for non-GRACE projects (declared XML edges are read on demand, not persisted).</constraint-5>
+  </Constraints>
+
+  <Risks>
+    <risk-1>Large monorepos may exceed embedding throughput budget — incremental indexing and parallel parsing must stay correct under partial failure.</risk-1>
+    <risk-2>Tree-sitter grammar version drift can silently change emitted node kinds — pinned versions and parser tests must catch regressions.</risk-2>
+    <risk-3>GRACE edge lifting (function-target imports projected to module-level) is the most subtle part of verify; an off-by-one in path projection will flood undeclared_edges.</risk-3>
+    <risk-4>ONNX model cold-start latency hurts the first index — model warm-up and cached sessions are required for acceptable UX.</risk-4>
+    <risk-5>Storage backends (Lance, Qdrant, Tantivy) have divergent failure modes — abstracting over them via traits must not hide locking or corruption errors.</risk-5>
+  </Risks>
+
+  <OpenQuestions>
+    <question-1>Should `verify --strict` also gate on export_mismatches, or only on missing/undeclared module and edge buckets?</question-1>
+    <question-2>What is the canonical scope for a "project" served by MCP — single root, multi-root, or one stored project per call?</question-2>
+    <question-3>When should declared XML edges be promoted into the persisted graph (if ever), and how would that interact with the round-trip parity rule?</question-3>
+  </OpenQuestions>
+</RequirementsAnalysis>
