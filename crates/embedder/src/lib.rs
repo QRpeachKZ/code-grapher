@@ -179,6 +179,7 @@ pub async fn create_embedder_with_quantization(
         }
         EmbeddingModel::BgeM3 => {
             // Use FP16 version for better ANE performance on Apple Silicon
+            #[cfg(target_os = "macos")]
             let use_fp16 =
                 quantization.unwrap_or(ModelQuantization::FP16) == ModelQuantization::FP16;
 

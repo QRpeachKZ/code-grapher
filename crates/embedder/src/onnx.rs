@@ -8,7 +8,9 @@ use ort::session::{builder::GraphOptimizationLevel, Session};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tokenizers::Tokenizer;
-use tracing::{debug, info, warn};
+#[cfg(target_os = "macos")]
+use tracing::info;
+use tracing::{debug, warn};
 
 use crate::profiles::EmbedderConfig;
 
