@@ -237,7 +237,25 @@ code-grapher query "auth" --hybrid --rerank  # Hybrid search with reranking
 code-grapher projects list            # List indexed projects
 code-grapher benchmark --db all       # Benchmark vector backends
 code-grapher migrate --from lance --to qdrant  # Migrate data
+code-grapher remote index owner/repo --branch main  # Index a remote branch
+code-grapher remote sync              # Re-index changed tracked branches
+code-grapher remote sync --provider github  # Sync only GitHub repositories
+code-grapher remote sync --force      # Re-index even unchanged commits
 ```
+
+Successful `remote index` runs track the provider, repository, branch, tag,
+credential-free clone URL, cloned commit SHA, and index timestamp in
+`indexed_remotes.json` beside `providers.json` in the platform config directory
+(`~/.config/code-grapher` on Linux). Existing indexes are not discovered
+automatically: run `remote index` once to register each branch.
+
+`remote sync` checks each tracked branch's head through its provider API and
+skips unchanged commits unless `--force` is set. It uses the same shallow clone
+and indexing flow as `remote index`, including the local embedding model and
+Qdrant at `http://localhost:6334`. Configure provider credentials with
+`remote add` or the provider environment variables first. Missing or corrupt
+manifests warn and start empty. Sync continues after individual failures,
+prints synced/skipped/failed counts, and exits non-zero if any repository failed.
 
 ## How It Works
 

@@ -8,7 +8,9 @@ use ort::session::{builder::GraphOptimizationLevel, Session};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tokenizers::Tokenizer;
-use tracing::{debug, info, warn};
+#[cfg(target_os = "macos")]
+use tracing::info;
+use tracing::{debug, warn};
 
 use crate::profiles::EmbedderConfig;
 
@@ -346,7 +348,7 @@ impl OnnxEmbedder {
         };
 
         // Mean pooling over sequence dimension (now using owned data)
-        let embedding = self.mean_pool_raw(&shape_usize, &data_owned, attention_mask)?;
+        let embedding = Self::mean_pool_raw(&shape_usize, &data_owned, attention_mask)?;
 
         // Validate embedding dimension before returning
         if embedding.is_empty() {
@@ -381,12 +383,21 @@ impl OnnxEmbedder {
     }
 
     /// Mean pooling with attention mask (for raw tensor data from ORT)
-    fn mean_pool_raw(
-        &self,
-        shape: &[usize],
-        data: &[f32],
-        attention_mask: &[i64],
-    ) -> Result<Vec<f32>> {
+    fn mean_pool_raw(shape: &[usize], data: &[f32], attention_mask: &[i64]) -> Result<Vec<f32>> {
+        // Some exports (e.g. BAAI/bge-m3 `dense_vecs`) emit an already pooled
+        // [batch_size, hidden_size] sentence embedding instead of token states.
+        if let [batch_size, hidden_size] = *shape {
+            if batch_size != 1 || data.len() != hidden_size {
+                return Err(CodeGrapherError::EmbeddingError(format!(
+                    "Expected pooled embedding of shape [1, {}], got {:?} with {} values",
+                    hidden_size,
+                    shape,
+                    data.len()
+                )));
+            }
+            return Ok(data.to_vec());
+        }
+
         // Shape is [batch_size, seq_len, hidden_size]
         if shape.len() != 3 {
             return Err(CodeGrapherError::EmbeddingError(format!(
@@ -521,6 +532,22 @@ impl Embedder for OnnxEmbedder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_mean_pool_raw_accepts_pooled_2d_output() {
+        let pooled = OnnxEmbedder::mean_pool_raw(&[1, 3], &[0.1, 0.2, 0.3], &[1, 1]).unwrap();
+        assert_eq!(pooled, vec![0.1, 0.2, 0.3]);
+        assert!(OnnxEmbedder::mean_pool_raw(&[2, 3], &[0.0; 6], &[1]).is_err());
+        assert!(OnnxEmbedder::mean_pool_raw(&[1, 3], &[0.0; 2], &[1]).is_err());
+    }
+
+    #[test]
+    fn test_mean_pool_raw_averages_masked_3d_output() {
+        let data = [1.0, 2.0, 3.0, 4.0, 100.0, 100.0];
+        let pooled = OnnxEmbedder::mean_pool_raw(&[1, 3, 2], &data, &[1, 1, 0]).unwrap();
+        assert_eq!(pooled, vec![2.0, 3.0]);
+        assert!(OnnxEmbedder::mean_pool_raw(&[1, 2, 2, 1], &[0.0; 4], &[1, 1]).is_err());
+    }
 
     #[test]
     fn test_normalize() {

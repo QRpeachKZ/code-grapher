@@ -11,9 +11,13 @@ use anyhow::Result;
 use clap::{Args, Subcommand};
 use code_grapher_git_provider::{
     BitbucketProvider, BranchTag, CloneOptions, GitCloner, GitHubProvider, GitLabProvider,
-    GitProvider, GitProviderKind,
+    GitProvider, GitProviderKind, RemoteRepo,
 };
-use tracing::{debug, info, warn};
+use std::future::Future;
+use tracing::{debug, error, info};
+
+mod manifest;
+use manifest::{credential_free_url, load_manifest, manifest_path, update_manifest, IndexedRemote};
 
 /// Remote repository management command.
 #[derive(Args)]
@@ -69,12 +73,12 @@ enum RemoteSubcommand {
         force: bool,
     },
 
-    /// Sync (re-index) all remote repositories
+    /// Re-index tracked remote branches whose commits have changed
     Sync {
-        /// Only sync specific provider
-        #[arg(long)]
+        /// Only sync repositories from github, gitlab, or bitbucket
+        #[arg(long, value_parser = ["github", "gitlab", "bitbucket"])]
         provider: Option<String>,
-        /// Force re-index
+        /// Re-index even when the tracked branch commit is unchanged
         #[arg(long)]
         force: bool,
     },
@@ -469,7 +473,8 @@ impl RemoteCommand {
             .map_err(|e: String| anyhow::anyhow!("Invalid tag: {}", e))?;
 
         // Parse repository reference
-        let (provider_kind, owner, repo_name, clone_url) = Self::parse_repo_ref(repo_ref).await?;
+        let (provider_kind, owner, repo_name, repo_info) = Self::parse_repo_ref(repo_ref).await?;
+        let provider = Self::get_provider(provider_kind)?;
 
         info!(
             "Indexing {}/{} from {} (branch: {:?}, tag: {})",
@@ -481,7 +486,6 @@ impl RemoteCommand {
             b
         } else {
             // Try to find branch by tag
-            let provider = Self::get_provider(provider_kind)?;
             if let Ok(Some(branch_info)) = provider
                 .find_branch_by_tag(&owner, &repo_name, branch_tag)
                 .await
@@ -494,12 +498,32 @@ impl RemoteCommand {
             }
         };
 
-        // Clone repository
-        println!("Cloning {} (branch: {})...", repo_ref, target_branch);
+        let entry = IndexedRemote {
+            provider: provider_kind,
+            owner,
+            repo: repo_name,
+            branch: target_branch,
+            tag: branch_tag,
+            clone_url: credential_free_url(&repo_info.clone_url)?,
+            commit_sha: String::new(),
+            indexed_at: String::new(),
+        };
+        let clone_url = provider.authenticated_clone_url(&repo_info);
+        Self::index_one(entry, &clone_url, repo_ref, force).await
+    }
+
+    /// Shared clone/index/persist flow. Record the actual cloned commit only after success.
+    async fn index_one(
+        mut entry: IndexedRemote,
+        clone_url: &str,
+        repo_ref: &str,
+        force: bool,
+    ) -> Result<()> {
+        println!("Cloning {} (branch: {})...", repo_ref, entry.branch);
         let clone_result = GitCloner::clone(
-            &clone_url,
+            clone_url,
             &CloneOptions {
-                branch: Some(target_branch.clone()),
+                branch: Some(entry.branch.clone()),
                 shallow: true,
                 timeout_secs: 300,
             },
@@ -535,8 +559,12 @@ impl RemoteCommand {
         // This will be added in a follow-up step to properly integrate with the indexing pipeline
         index_cmd.execute().await?;
 
-        println!("\n✓ Successfully indexed {}/{}", owner, repo_name);
-        println!("  Branch: {} ({})", target_branch, branch_tag);
+        entry.commit_sha = clone_result.commit_sha.clone();
+        entry.indexed_at = chrono::Utc::now().to_rfc3339();
+        update_manifest(&manifest_path()?, entry.clone())?;
+
+        println!("\n✓ Successfully indexed {}/{}", entry.owner, entry.repo);
+        println!("  Branch: {} ({})", entry.branch, entry.tag);
         println!("  Commit: {}", clone_result.short_sha());
 
         // Note: TempDir in clone_result will be automatically cleaned up when dropped
@@ -545,14 +573,15 @@ impl RemoteCommand {
     }
 
     /// Parse repository reference (URL or owner/repo format).
-    async fn parse_repo_ref(repo_ref: &str) -> Result<(GitProviderKind, String, String, String)> {
+    async fn parse_repo_ref(
+        repo_ref: &str,
+    ) -> Result<(GitProviderKind, String, String, RemoteRepo)> {
         // Try parsing as URL first
         if repo_ref.starts_with("https://") || repo_ref.starts_with("git@") {
             let (provider_kind, owner, repo) = parse_git_url(repo_ref)?;
             let provider = Self::get_provider(provider_kind)?;
             let repo_info = provider.get_repository(&owner, &repo).await?;
-            let clone_url = provider.authenticated_clone_url(&repo_info);
-            return Ok((provider_kind, owner, repo, clone_url));
+            return Ok((provider_kind, owner, repo, repo_info));
         }
 
         // Try parsing as owner/repo format
@@ -570,8 +599,7 @@ impl RemoteCommand {
                 ] {
                     if let Ok(provider) = Self::get_provider(kind) {
                         if let Ok(repo_info) = provider.get_repository(&owner, &repo).await {
-                            let clone_url = provider.authenticated_clone_url(&repo_info);
-                            return Ok((kind, owner, repo, clone_url));
+                            return Ok((kind, owner, repo, repo_info));
                         }
                     }
                 }
@@ -591,26 +619,105 @@ impl RemoteCommand {
     }
 
     /// Sync (re-index) all remote repositories.
-    async fn sync_all(provider_filter: Option<String>, _force: bool) -> Result<()> {
-        // This would iterate through previously indexed remote repositories
-        // and re-index them. For now, just show a message.
+    async fn sync_all(provider_filter: Option<String>, force: bool) -> Result<()> {
+        let filter = provider_filter
+            .map(|name| name.parse::<GitProviderKind>().map_err(anyhow::Error::msg))
+            .transpose()?;
+        let entries = load_manifest(&manifest_path()?);
+        println!("Syncing tracked remote repositories...");
+        let summary = sync_entries(&entries, filter, |entry| async move {
+            let provider = Self::get_provider(entry.provider)?;
+            sync_one(&entry, provider.as_ref(), force, || async {
+                let repo_info = provider.get_repository(&entry.owner, &entry.repo).await?;
+                let clone_url = provider.authenticated_clone_url(&repo_info);
+                let repo_ref = format!("{}/{}", entry.owner, entry.repo);
+                let mut updated = entry.clone();
+                updated.clone_url = credential_free_url(&repo_info.clone_url)?;
+                Self::index_one(updated, &clone_url, &repo_ref, force).await
+            })
+            .await
+        })
+        .await;
+        println!(
+            "Sync complete: {} synced / {} skipped / {} failed",
+            summary.synced, summary.skipped, summary.failed
+        );
+        summary.result()
+    }
+}
 
-        let filter_msg = provider_filter
-            .as_ref()
-            .map(|p| format!(" for provider '{}'", p))
-            .unwrap_or_default();
+#[derive(Debug, Default, PartialEq, Eq)]
+struct SyncSummary {
+    synced: usize,
+    skipped: usize,
+    failed: usize,
+}
 
-        println!("Syncing all remote repositories{}...", filter_msg);
-
-        // TODO: Implement sync by:
-        // 1. Load list of previously indexed remote repos from storage
-        // 2. For each repo, clone and re-index
-        // 3. Update the index with new commit info
-
-        warn!("Sync command not yet fully implemented. Use 'remote index' for individual repositories.");
-
+impl SyncSummary {
+    fn result(&self) -> Result<()> {
+        if self.failed > 0 {
+            anyhow::bail!("Failed to sync {} remote repositories", self.failed);
+        }
         Ok(())
     }
+}
+
+/// Keep provider creation, API, clone, index and persistence failures local to each entry.
+async fn sync_entries<F, Fut>(
+    entries: &[IndexedRemote],
+    filter: Option<GitProviderKind>,
+    mut sync: F,
+) -> SyncSummary
+where
+    F: FnMut(IndexedRemote) -> Fut,
+    Fut: Future<Output = Result<bool>>,
+{
+    let mut summary = SyncSummary::default();
+    for entry in entries
+        .iter()
+        .filter(|entry| filter.is_none() || filter == Some(entry.provider))
+    {
+        match sync(entry.clone()).await {
+            Ok(true) => summary.synced += 1,
+            Ok(false) => {
+                println!(
+                    "Skipping {}/{} (branch: {}, unchanged)",
+                    entry.owner, entry.repo, entry.branch
+                );
+                summary.skipped += 1;
+            }
+            Err(err) => {
+                error!(
+                    "Failed to sync {}/{} (branch: {}): {:#}",
+                    entry.owner, entry.repo, entry.branch, err
+                );
+                summary.failed += 1;
+            }
+        }
+    }
+    summary
+}
+
+async fn sync_one<F, Fut>(
+    entry: &IndexedRemote,
+    provider: &dyn GitProvider,
+    force: bool,
+    index: F,
+) -> Result<bool>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<()>>,
+{
+    let branches = provider.list_branches(&entry.owner, &entry.repo).await?;
+    let head = branches
+        .iter()
+        .find(|branch| branch.name == entry.branch)
+        .ok_or_else(|| anyhow::anyhow!("Tracked branch '{}' not found", entry.branch))?;
+    if !force && head.commit_sha == entry.commit_sha {
+        return Ok(false);
+    }
+    index().await?;
+    Ok(true)
 }
 
 /// Parse a Git URL and extract provider, owner, and repository name.
@@ -667,6 +774,9 @@ fn parse_git_url(url: &str) -> Result<(GitProviderKind, String, String)> {
 
     Ok((provider, parts[0].to_string(), parts[1].to_string()))
 }
+
+#[cfg(test)]
+mod sync_tests;
 
 #[cfg(test)]
 mod tests {
