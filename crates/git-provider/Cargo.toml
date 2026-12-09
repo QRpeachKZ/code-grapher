@@ -38,6 +38,7 @@ secrecy = { version = "0.10", features = ["serde"] }
 
 # GitHub API client
 octocrab = "0.42"
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 # URL encoding for GitLab/Bitbucket
 urlencoding = "2.1"

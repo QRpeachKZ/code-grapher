@@ -65,6 +65,13 @@ pub struct GitHubProvider {
     base_url: Option<String>,
 }
 
+/// The workspace enables both rustls backends (ring via octocrab, aws-lc-rs via the
+/// AWS SDK used by lance), so rustls cannot pick one and panics on client creation.
+/// Installing fails harmlessly when a provider is already set.
+fn install_crypto_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 impl GitHubProvider {
     /// Creates a new GitHub provider.
     ///
@@ -96,6 +103,8 @@ impl GitHubProvider {
     #[instrument(skip(token), fields(base_url))]
     pub fn new(token: String, base_url: Option<String>) -> Result<Self> {
         debug!("Creating GitHubProvider");
+
+        install_crypto_provider();
 
         let mut builder = Octocrab::builder().personal_token(token.clone());
 
@@ -586,6 +595,11 @@ mod tests {
     // Note: These tests require a valid GitHub token and network access.
     // They are marked as ignored for CI and can be run manually.
 
+    fn test_client() -> Octocrab {
+        install_crypto_provider();
+        Octocrab::default()
+    }
+
     fn create_test_repo() -> RemoteRepo {
         RemoteRepo {
             full_name: "rust-lang/rust".to_string(),
@@ -604,7 +618,7 @@ mod tests {
     #[tokio::test]
     async fn test_authenticated_clone_url_github_com() {
         let provider = GitHubProvider {
-            client: Octocrab::default(),
+            client: test_client(),
             token: "test_token_123".to_string().into(),
             base_url: None,
         };
@@ -618,7 +632,7 @@ mod tests {
     #[tokio::test]
     async fn test_authenticated_clone_url_enterprise() {
         let provider = GitHubProvider {
-            client: Octocrab::default(),
+            client: test_client(),
             token: "ghe_token".to_string().into(),
             base_url: Some("https://github.mycompany.com/api/v3".to_string()),
         };
@@ -647,7 +661,7 @@ mod tests {
     #[tokio::test]
     async fn test_kind() {
         let provider = GitHubProvider {
-            client: Octocrab::default(),
+            client: test_client(),
             token: "token".to_string().into(),
             base_url: None,
         };
@@ -658,7 +672,7 @@ mod tests {
     #[tokio::test]
     async fn test_convert_repo() {
         let provider = GitHubProvider {
-            client: Octocrab::default(),
+            client: test_client(),
             token: "token".to_string().into(),
             base_url: None,
         };
